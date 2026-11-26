@@ -16,6 +16,7 @@ from datetime import datetime
 import hashlib
 import os
 import struct
+import sys
 from typing import Dict, Iterable, List, Optional, Tuple
 
 
@@ -176,7 +177,28 @@ class ReplayDelta:
         if include_metadata and self.snapshot is not None:
             blocks.extend(_metadata_legacy_blocks(self.snapshot))
         blocks.extend(_packet_legacy_block(p) for p in self.packets)
-        return "".join(blocks)
+        # Several legacy parsers call splitlines() independently.  For a large
+        # replay that used to allocate and scan the same ~20 MB string once per
+        # parser.  Keep the public str behaviour while sharing the immutable
+        # line list between those readers.
+        return LegacyReplayText("".join(blocks))
+
+
+class LegacyReplayText(str):
+    """A str-compatible legacy payload with a reusable splitlines result."""
+
+    def __new__(cls, value: str):
+        obj = super().__new__(cls, value)
+        obj._splitlines_cache = {}
+        return obj
+
+    def splitlines(self, keepends: bool = False) -> List[str]:
+        key = bool(keepends)
+        cached = self._splitlines_cache.get(key)
+        if cached is None:
+            cached = super().splitlines(keepends)
+            self._splitlines_cache[key] = cached
+        return cached
 
 
 class RRFReader:
@@ -419,6 +441,19 @@ def crypt_rrf(date: datetime, buffer: bytes, size: Optional[int] = None) -> byte
     real_key1 = key1 >> 5
     real_key2 = key2 >> 3
 
+    # RRF only transforms complete little-endian Int32 words; trailing bytes
+    # are copied unchanged.  A native uint32 memoryview avoids two struct calls
+    # and several signed-overflow helper calls for every word.  Keep the old
+    # implementation as a portability fallback for big-endian hosts.
+    if sys.byteorder == "little":
+        out = bytearray(buffer[:size])
+        word_count = size // 4
+        words = memoryview(out)[: word_count * 4].cast("I")
+        for cursor in range(word_count):
+            product = ((real_key1 + cursor + 1) * real_key2) & 0xFFFFFFFF
+            words[cursor] ^= product
+        return bytes(out)
+
     src = memoryview(buffer)[:size]
     out = bytearray(size)
     word_count = size // 4
@@ -445,12 +480,12 @@ def ms_to_timestamp(ms: int) -> str:
 
 
 def _hexdump(data: bytes) -> str:
-    lines = []
-    for off in range(0, len(data), 16):
-        chunk = data[off:off + 16]
-        hx = " ".join(f"{b:02X}" for b in chunk)
-        lines.append(f"{off:04X}  {hx} \n")
-    return "".join(lines)
+    # bytes.hex() performs the byte formatting in native code and produces the
+    # exact same legacy representation as the per-byte Python format loop.
+    return "".join(
+        f'{off:04X}  {data[off:off + 16].hex(" ").upper()} \n'
+        for off in range(0, len(data), 16)
+    )
 
 
 def _packet_legacy_block(packet: RawPacket) -> str:

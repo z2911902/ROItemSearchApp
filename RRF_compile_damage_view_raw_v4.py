@@ -2427,6 +2427,10 @@ def parse_newentry11_blocks(text):
             continue
 
         timestamp, packet_name = m.groups()
+        opcode_hint = _legacy_packet_opcode_hint(packet_name)
+        if opcode_hint is not None and opcode_hint != 0x09FE:
+            i += 1
+            continue
         if i + 1 >= len(lines):
             break
 
@@ -2586,6 +2590,40 @@ def decode_guild_related_packet(hex_bytes):
     return parsed
 
 
+_LEGACY_PACKET_NAME_OPCODE = {
+    "HEADER_ZC_NOTIFY_VANISH": 0x0080,
+    "HEADER_ZC_NOTIFY_PLAYERMOVE": 0x0087,
+    "HEADER_ZC_STOPMOVE": 0x0088,
+    "HEADER_ZC_NPCACK_MAPMOVE": 0x0091,
+    "HEADER_ZC_NPCACK_SERVERMOVE": 0x0092,
+    "HEADER_ZC_GUILD_INFO": 0x0150,
+    "HEADER_ZC_REQ_JOIN_GUILD": 0x016A,
+    "HEADER_ZC_ACK_REQNAMEALL": 0x0195,
+    "HEADER_ZC_CHANGE_GUILD": 0x01B4,
+    "HEADER_ZC_GUILD_INFO2": 0x01B6,
+    "HEADER_ZC_ACCEPT_ENTER": 0x02EB,
+    "HEADER_ZC_NOTIFY_MOVEENTRY11": 0x09FD,
+    "HEADER_ZC_NOTIFY_NEWENTRY11": 0x09FE,
+    "HEADER_ZC_NOTIFY_STANDENTRY11": 0x09FF,
+    "HEADER_ZC_ACCEPT_ENTER2": 0x0A18,
+    "HEADER_ZC_ACK_REQNAMEALL2": 0x0A30,
+    "HEADER_ZC_NPCACK_SERVERMOVE_DOMAIN": 0x0AC7,
+}
+
+
+def _legacy_packet_opcode_hint(packet_name):
+    """Return an opcode encoded by the legacy packet title, when available."""
+    opcode = _LEGACY_PACKET_NAME_OPCODE.get(packet_name)
+    if opcode is not None:
+        return opcode
+    if packet_name.startswith("HEADER_0x"):
+        try:
+            return int(packet_name[9:], 16)
+        except ValueError:
+            return None
+    return None
+
+
 def parse_guild_name_info(text):
     """從 Replay 建立 GuildID→公會名與 AID→公會名/ID 對照。"""
     lines = text.splitlines()
@@ -2598,6 +2636,13 @@ def parse_guild_name_info(text):
     while i < len(lines):
         m = packet_re.match(lines[i].strip())
         if not m or i + 1 >= len(lines):
+            i += 1
+            continue
+        packet_name = m.group(2)
+        opcode_hint = _legacy_packet_opcode_hint(packet_name)
+        if opcode_hint is not None and opcode_hint not in {
+            0x0150, 0x01B6, 0x0195, 0x0A30, 0x016A, 0x01B4,
+        }:
             i += 1
             continue
         sm = SIZE_RE.search(lines[i + 1])
@@ -2724,6 +2769,13 @@ def parse_actor_map_events(text):
             continue
 
         timestamp, packet_name = m.groups()
+        opcode_hint = _legacy_packet_opcode_hint(packet_name)
+        if opcode_hint is not None and opcode_hint not in {
+            0x0080, 0x0087, 0x0088, 0x0091, 0x0092,
+            0x02EB, 0x09FD, 0x09FE, 0x09FF, 0x0A18, 0x0AC7,
+        }:
+            i += 1
+            continue
         if i + 1 >= n:
             break
         sm = SIZE_RE.search(lines[i + 1])
@@ -4703,7 +4755,7 @@ class MainUI(QWidget):
         self.hud = DamageHUD()
         self.hud.hide()
         super().__init__()
-        self.setWindowTitle("RRF傷害解析器 v2.25")
+        self.setWindowTitle("RRF傷害解析器 v2.3")
         self.resize(1100, 900)
         self.transform_end_time = {}#結束變身時間
         self.transform_start_time = {}#變身時間    
@@ -7292,10 +7344,8 @@ class MainUI(QWidget):
 
         # ====== 更新 UI ======
         self.apply_did_filter()
-        #self.update_raw_table()
-        self.update_group_tree()
-        self.refresh_chart()
-        self.update_hud_top5()
+        # apply_did_filter() 已更新 group tree、chart 與 HUD；不要在大型
+        # replay 載入完成後立刻把這三個昂貴的 UI 階段再做一次。
         ui_stage_elapsed = time.perf_counter() - ui_stage_t0
         self._parse_progress_set("UI更新", state="done", elapsed=ui_stage_elapsed, active="完成")
 

@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.61-261126"
+Version = "v0.9.62-261127"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -12852,16 +12852,56 @@ class ItemSearchApp(QWidget):
         return {"added": added, "updated": updated, "skipped": skipped, "total": len(self.equipment_data)}
 
 
+    def _present_update_notes_when_ready(self, dialog, present):
+        """關閉確認進行時暫緩公告，避免與確認視窗爭奪前景。"""
+        if dialog is None:
+            return
+        if getattr(self, "_workspace_closing", False):
+            dialog.close()
+        elif getattr(self, "_close_confirmation_active", False):
+            if not hasattr(self, "_deferred_update_notes"):
+                self._deferred_update_notes = []
+            self._deferred_update_notes.append((dialog, present))
+        else:
+            present(dialog)
+
+    def _finish_close_confirmation(self, closing):
+        self._workspace_closing = closing
+        self._close_confirmation_active = False
+        deferred = getattr(self, "_deferred_update_notes", [])
+        self._deferred_update_notes = []
+        for dialog, present in deferred:
+            if closing:
+                dialog.close()
+            else:
+                QTimer.singleShot(
+                    0, lambda d=dialog, callback=present:
+                    self._present_update_notes_when_ready(d, callback)
+                )
+        for dialog in QApplication.topLevelWidgets():
+            if (dialog.objectName() == "updateNotesDialog" and
+                    getattr(dialog, "_notes_owner", None) is self and dialog.isVisible()):
+                if closing:
+                    dialog.close()
+                else:
+                    dialog._schedule_keep_in_front()
+
     def closeEvent(self, event):
+        if getattr(self, "_close_confirmation_active", False):
+            event.ignore()
+            return
+        self._close_confirmation_active = True
         if getattr(self, "_skip_close_confirm", False):
             try:
                 self._persist_workspace_session()
             except Exception as exc:
                 QMessageBox.warning(self, "工作空間儲存失敗", str(exc))
+                self._finish_close_confirmation(False)
                 event.ignore()
                 return
             # 同時保存三欄寬度、分頁位置與目前選中的分頁。
             self.save_config()
+            self._finish_close_confirmation(True)
             event.accept()
             return
 
@@ -12884,12 +12924,15 @@ class ItemSearchApp(QWidget):
                 self._persist_workspace_session()
             except Exception as exc:
                 QMessageBox.warning(self, "工作空間儲存失敗", str(exc))
+                self._finish_close_confirmation(False)
                 event.ignore()
                 return
             # 同時保存三欄寬度、分頁位置與目前選中的分頁。
             self.save_config()
+            self._finish_close_confirmation(True)
             event.accept()
         else:
+            self._finish_close_confirmation(False)
             event.ignore()
     
     def apply_character_build(self, build):
@@ -17093,16 +17136,19 @@ class ItemSearchApp(QWidget):
                 self._manual_pending_notes_dialog = None
                 if dialog is None:
                     return
-                self._manual_notes_dialog = dialog
+                def present(ready_dialog):
+                    self._manual_notes_dialog = ready_dialog
 
-                def on_dialog_closed(_result):
-                    if getattr(self, "_manual_notes_dialog", None) is dialog:
-                        self._manual_notes_dialog = None
+                    def on_dialog_closed(_result):
+                        if getattr(self, "_manual_notes_dialog", None) is ready_dialog:
+                            self._manual_notes_dialog = None
 
-                dialog.finished.connect(on_dialog_closed)
-                dialog.show()
-                dialog.raise_()
-                dialog.activateWindow()
+                    ready_dialog.finished.connect(on_dialog_closed)
+                    ready_dialog.show()
+                    ready_dialog.raise_()
+                    ready_dialog.activateWindow()
+
+                self._present_update_notes_when_ready(dialog, present)
 
             self._manual_pending_notes_dialog = prepare_update_notes_dialog(self, page_url, on_dialog_ready)
 
@@ -18539,13 +18585,17 @@ def prepare_update_notes_dialog(parent, url, on_finished):
 
         def _keep_in_front(self):
             self._front_raise_pending = False
-            if not self.isVisible():
+            if (not self.isVisible() or
+                    getattr(self._notes_owner, "_close_confirmation_active", False) or
+                    getattr(self._notes_owner, "_workspace_closing", False)):
                 return
             self.raise_()
             self.activateWindow()
 
         def _schedule_keep_in_front(self):
-            if self._front_raise_pending or not self.isVisible():
+            if (self._front_raise_pending or not self.isVisible() or
+                    getattr(self._notes_owner, "_close_confirmation_active", False) or
+                    getattr(self._notes_owner, "_workspace_closing", False)):
                 return
             self._front_raise_pending = True
             QTimer.singleShot(0, self._keep_in_front)
@@ -18580,7 +18630,9 @@ def prepare_update_notes_dialog(parent, url, on_finished):
         def eventFilter(self, watched, event):
             # 若程式在公告顯示期間建立或嘗試啟用另一個 top-level 視窗，
             # 下一輪事件立即把公告放回最上層。外部應用程式不受影響。
-            if self.isVisible() and isinstance(watched, QWidget):
+            if (self.isVisible() and isinstance(watched, QWidget) and
+                    not getattr(self._notes_owner, "_close_confirmation_active", False) and
+                    not getattr(self._notes_owner, "_workspace_closing", False)):
                 watched_window = watched.window()
                 outside_dialog = watched_window is not self
                 event_type = event.type()
@@ -18898,16 +18950,18 @@ if __name__ == "__main__":
                     global notes_dialog
                     if window is not None:
                         window._startup_pending_notes_dialog = None
-                    if dialog is None or window is None or not window.isVisible():
+                    if dialog is None:
                         return
-                    notes_dialog = dialog
-                    # prepare_update_notes_dialog invokes this callback only
-                    # once the document has emitted domContentLoaded.
-                    # Show only the separate announcement dialog. Avoid
-                    # raising/activating the main window again during the handoff.
-                    # Show as a non-activating top-level dialog: no second foreground
-                    # transition / focus jump away from the already-visible main UI.
-                    dialog.show()
+                    if window is None or not window.isVisible():
+                        dialog.close()
+                        return
+
+                    def present(ready_dialog):
+                        global notes_dialog
+                        notes_dialog = ready_dialog
+                        ready_dialog.show()
+
+                    window._present_update_notes_when_ready(dialog, present)
 
                 pending_dialog = prepare_update_notes_dialog(window, page_url, on_dialog_loaded)
                 window._startup_pending_notes_dialog = pending_dialog
