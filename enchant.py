@@ -1594,6 +1594,8 @@ class EnchantUI(QWidget):
 # ---------------------------------------------------------------
 def main():
     app = QApplication(sys.argv)
+    from ui_style import apply_standalone_appearance
+    apply_standalone_appearance(app)
 
     # base_dir = os.path.dirname(os.path.abspath(__file__))
     # item_path = os.path.join(base_dir, "data", "iteminfo_new.lua")

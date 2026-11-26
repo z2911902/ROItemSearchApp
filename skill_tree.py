@@ -196,8 +196,8 @@ class SkillNodeWidget(QFrame):
         self.setCursor(Qt.PointingHandCursor)  # 滑鼠變小手
 
         self.setStyleSheet(
-            "QFrame { background:#222; border-radius:4px; } "
-            "QLabel { color:white; font-size:12px; }"
+            "QFrame { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; } "
+            "QLabel { color: palette(text); font-size: 12px; border: none; background: transparent; }"
         )
 
         layout = QVBoxLayout(self)
@@ -218,11 +218,13 @@ class SkillNodeWidget(QFrame):
         row.setColumnStretch(2, 1)
 
         self.lbl_level = QLabel()
-        self.lbl_level.setStyleSheet("color: white; font-size: 12px;")
+        self.lbl_level.setStyleSheet("font-size: 12px;")
         self.lbl_level.setAlignment(Qt.AlignCenter)
 
         self.lbl_req = QLabel()
-        self.lbl_req.setStyleSheet("color: red; font-weight: bold; font-size: 12px; padding-right:2px;")
+        self.lbl_req.setStyleSheet(
+            "color: palette(bright-text); font-weight: bold; font-size: 12px; padding-right: 2px;"
+        )
         self.lbl_req.setAlignment(Qt.AlignRight)
         self.lbl_req.setVisible(False)
 
@@ -279,13 +281,13 @@ class SkillNodeWidget(QFrame):
         # 有點數時背景亮一點
         if lv > 0:
             self.setStyleSheet(
-                "QFrame { background:#666; border-radius:4px; } "
-                "QLabel { color:white; font-size:11px; }"
+                "QFrame { background: palette(highlight); border: 1px solid palette(highlight); border-radius: 6px; } "
+                "QLabel { color: palette(highlighted-text); font-size: 11px; border: none; background: transparent; }"
             )
         else:
             self.setStyleSheet(
-                "QFrame { background:#222; border-radius:4px; } "
-                "QLabel { color:white; font-size:11px; }"
+                "QFrame { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; } "
+                "QLabel { color: palette(text); font-size: 11px; border: none; background: transparent; }"
             )
 
     def mousePressEvent(self, event):
@@ -397,7 +399,7 @@ class SkillTreeGrid(QWidget):
                 line = QFrame()
                 line.setFrameShape(QFrame.HLine)
                 line.setFrameShadow(QFrame.Sunken)
-                line.setStyleSheet("color: #666;")
+                line.setStyleSheet("color: palette(mid);")
                 self.grid.addWidget(line, row_offset, 0, 1, SKILL_PER_ROW)
                 row_offset += 1
 
@@ -408,7 +410,7 @@ class SkillTreeGrid(QWidget):
                 line = QFrame()
                 line.setFrameShape(QFrame.HLine)
                 line.setFrameShadow(QFrame.Sunken)
-                line.setStyleSheet("color: #666;")
+                line.setStyleSheet("color: palette(mid);")
                 self.grid.addWidget(line, row_offset, 0, 1, SKILL_PER_ROW)
                 row_offset += 1
 
@@ -484,7 +486,7 @@ class SkillTreeWindow(QMainWindow):
         self.job_combo.currentIndexChanged.connect(self.on_job_changed)
         top_row.addWidget(self.job_combo, 1)
         self.job_combo.setEnabled(False)
-        self.job_combo.setStyleSheet("color: gray;")  # 看起來像唯讀
+        self.job_combo.setStyleSheet("color: palette(text);")
 
         # 滾動區包 SkillTreeGrid
         self.scroll = QScrollArea()
@@ -1079,6 +1081,8 @@ def main():
     load_skill_treeview()  # ★ 新增：讀 skilltreeview.lub
 
     app = QApplication(sys.argv)
+    from ui_style import apply_standalone_appearance
+    apply_standalone_appearance(app)
     win = SkillTreeWindow()
     win.show()
     sys.exit(app.exec())

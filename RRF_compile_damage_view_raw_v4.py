@@ -10664,6 +10664,8 @@ if __name__ == "__main__":
     # 也必須在其 __main__ 最前面呼叫 mp.freeze_support()。
     mp.freeze_support()
     app = QApplication(sys.argv)
+    from ui_style import apply_standalone_appearance
+    apply_standalone_appearance(app)
     ui = MainUI()
     ui.show()
     sys.exit(app.exec())

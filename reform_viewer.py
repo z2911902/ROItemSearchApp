@@ -473,6 +473,8 @@ class ReformUI(QWidget):
 # ============================================================
 def main():
     app = QApplication(sys.argv)
+    from ui_style import apply_standalone_appearance
+    apply_standalone_appearance(app)
 
     # iteminfo = parse_lub_file("data/iteminfo_new.lua")
     # itemdb = parse_itemdb_name_tbl("data/ItemDBNameTbl.lua")

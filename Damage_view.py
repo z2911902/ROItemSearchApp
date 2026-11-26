@@ -1360,7 +1360,7 @@ class FlowChartWindow(QWidget):
         top.addWidget(title)
         top.addStretch(1)
         hint = QLabel('Ctrl + 滾輪：縮放　拖曳空白處：平移')
-        hint.setStyleSheet('opacity: 0.7;')
+        hint.setStyleSheet('color: palette(mid);')
         top.addWidget(hint)
 
         self.copy_btn = QPushButton('複製整張圖')
@@ -1374,7 +1374,7 @@ class FlowChartWindow(QWidget):
         top.addWidget(self.save_btn)
 
         self.capture_status = QLabel('')
-        self.capture_status.setStyleSheet('color: #9ec7a5; padding-left: 6px;')
+        self.capture_status.setStyleSheet('color: palette(highlight); padding-left: 6px;')
         top.addWidget(self.capture_status)
 
         lay.addLayout(top)
@@ -1457,7 +1457,10 @@ class DamageCalculator(QWidget):
         rh.addWidget(h1, int(REL_NAME_RATIO * 100))
         rh.addWidget(h2, int(REL_OP_RATIO * 100))
         rh.addWidget(h3, int(REL_RESULT_RATIO * 100))
-        relation_header.setStyleSheet("QLabel { font-weight: 600; padding: 3px 0; } QFrame { border-bottom: 1px solid #555; }")
+        relation_header.setStyleSheet(
+            "QLabel { font-weight: 600; padding: 3px 0; } "
+            "QFrame { border-bottom: 1px solid palette(mid); }"
+        )
         left.addWidget(relation_header)
 
         # 上半部：Damage_view 只用 Core raw inputs 自己重算。
@@ -1493,7 +1496,7 @@ class DamageCalculator(QWidget):
         left.addWidget(self.start_bar)
 
         hint = QLabel("🖱️ 下方傷害步驟可直接拖曳排序")
-        hint.setStyleSheet("opacity: 0.75;")
+        hint.setStyleSheet("color: palette(mid);")
         left.addWidget(hint)
 
         self.view = LiveReorderListView()
@@ -1766,6 +1769,8 @@ class DamageCalculator(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    from ui_style import apply_standalone_appearance
+    apply_standalone_appearance(app)
     #w = DamageCalculator()
     #w.show()
     sys.exit(app.exec())

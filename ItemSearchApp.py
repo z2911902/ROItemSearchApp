@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.59-261126"
+Version = "v0.9.61-261126"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -29,6 +29,7 @@ import hashlib
 from PySide6.QtCore import QThread, Signal, Qt, QMetaObject, QTimer
 from PySide6.QtGui import QPalette, QColor
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
+from ui_style import apply_common_widget_styles
 
 # Early launch acknowledgement: display a small Qt window BEFORE importing the
 # heavier application modules, so users can see that the process has started.
@@ -267,6 +268,7 @@ def apply_ui_appearance(app, theme: str, skin: str, *, refresh: bool = False) ->
         # skins/ 不存在時，以原生 Qt 外觀安全啟動，不使整個程式失效。
         print("[Skin] 未找到有效 skins/*.json，使用 Qt 原生介面。")
         apply_ui_theme(app, theme, refresh=False)
+    apply_common_widget_styles(app)
     if refresh:
         QTimer.singleShot(0, lambda: refresh_ui_theme(app))
 
@@ -4716,19 +4718,33 @@ class CastBarWidget(QWidget):
                              Qt.AlignRight | Qt.AlignVCenter, right)
         painter.end()
 
-from PySide6.QtWidgets import QDialog
-from UI.ui_savemanager import Ui_SaveManagerDialog
-
-class SaveManagerDialog(QDialog, Ui_SaveManagerDialog):#儲存裝被選則
+class SaveManagerDialog(QDialog):  # 儲存裝備選擇
     def __init__(self, part_name, save_list, on_delete, parent=None):
         super().__init__(parent)
-        self.setupUi(self)   # 這裡載入 Designer 畫的 UI
-
         self.setWindowTitle(tr("window.save_manager", part_name=part_name))
+        self.resize(360, 420)
+        self.setMinimumSize(300, 320)
         self.part_name = part_name
         self.save_list = save_list
         self.selected_save = None
         self.on_delete = on_delete
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+
+        self.listWidget = QListWidget(self)
+        layout.addWidget(self.listWidget, 1)
+
+        button_layout = QHBoxLayout()
+        button_layout.addStretch(1)
+        self.loadButton = QPushButton(tr("button.load", "載入"), self)
+        self.deleteButton = QPushButton(tr("button.delete", "刪除"), self)
+        self.cancelButton = QPushButton(tr("button.cancel", "取消"), self)
+        button_layout.addWidget(self.loadButton)
+        button_layout.addWidget(self.deleteButton)
+        button_layout.addWidget(self.cancelButton)
+        layout.addLayout(button_layout)
 
         self.listWidget.addItems(self.save_list)
         self.loadButton.clicked.connect(self.load_selected)
@@ -5392,7 +5408,9 @@ class CSVEditor(QMainWindow):
                 edit_field = QLineEdit()
                 if header.lower() in ["id", "code"]:
                     edit_field.setReadOnly(True)
-                    edit_field.setStyleSheet("background-color: #f0f0f0; color: #666;")
+                    edit_field.setStyleSheet(
+                        "background-color: palette(alternate-base); color: palette(mid);"
+                    )
 
             self.field_edits[header] = edit_field
             self.form.addRow(label_title, edit_field)
@@ -18664,7 +18682,10 @@ def prepare_update_notes_dialog(parent, url, on_finished):
     update_notice = UpdateNotesVersionLabel(dialog)
     update_notice.setObjectName("updateNotesVersionNotice")
     update_notice.setWordWrap(True)
-    update_notice.setStyleSheet("QLabel#updateNotesVersionNotice { color: #e2a04b; font-weight: 600; padding: 3px 4px; }")
+    update_notice.setStyleSheet(
+        "QLabel#updateNotesVersionNotice { color: palette(highlight); "
+        "font-weight: 600; padding: 3px 4px; }"
+    )
     update_notice.hide()
     bottom.addWidget(update_notice, 1)
     bottom.addStretch()

@@ -187,7 +187,7 @@ class UpdaterWindow(QWidget):
 
         self.label_detail = QLabel("")
         self.label_detail.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.label_detail.setStyleSheet("color: gray;")
+        self.label_detail.setStyleSheet("color: palette(mid);")
 
         layout = QVBoxLayout()
         layout.addWidget(self.label_stage)
@@ -227,9 +227,11 @@ class UpdaterWindow(QWidget):
 
 
 def main():
+    from ui_style import apply_standalone_appearance
     if len(sys.argv) < 3:
         # 你原本 Tkinter 這段其實少 import messagebox；這裡改用 Qt 的 MessageBox
         app = QApplication(sys.argv)
+        apply_standalone_appearance(app)
         QMessageBox.critical(None, "錯誤", "請提供 zip 下載網址 與 EXE 名稱")
         sys.exit(1)
 
@@ -237,6 +239,7 @@ def main():
     exe_to_restart = sys.argv[2]
 
     app = QApplication(sys.argv)
+    apply_standalone_appearance(app)
     w = UpdaterWindow(zip_url, exe_to_restart)
     w.show()
     sys.exit(app.exec())
