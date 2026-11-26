@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.54-261111"
+Version = "v0.9.56-261126"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -6692,32 +6692,47 @@ class AdaptiveWorkspaceTabBar(QTabBar):
         self.setTabToolTip(index, text)
 
 
-class AdaptiveLeftTabBar(QTabBar):
-    """左欄功能分頁依欄寬調整文字；不出現左右捲動按鈕。"""
+class MovableWorkspaceTabBar(QTabBar):
+    """三欄共用的分頁列；支援跨欄拖放，並依欄寬自動調整字級。"""
+
+    MIME_TYPE = "application/x-ro-workspace-tab"
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setElideMode(Qt.TextElideMode.ElideNone)
-        self.setUsesScrollButtons(False)
-        self.setExpanding(False)
-        self.setIconSize(QSize(12, 12))
+        self._press_pos = None
+        self._press_index = -1
         self._base_point_size = max(9.0, self.font().pointSizeF())
         self._fit_pending = False
+        self._applying_fit_font = False
+        self.setAcceptDrops(True)
+        self.setAutoHide(False)
+        self.setMovable(False)  # 跨欄與同欄都由同一套拖放邏輯處理。
+        self.setExpanding(False)
+        self.setUsesScrollButtons(True)
+        self.setElideMode(Qt.TextElideMode.ElideRight)
+        self.setMinimumHeight(30)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def schedule_fit(self):
-        if not self._fit_pending:
-            self._fit_pending = True
-            QTimer.singleShot(0, self._fit_labels)
+        """合併同一輪的多次版面變動，避免拖曳時反覆重算字級。"""
+        if self._fit_pending:
+            return
+        self._fit_pending = True
+        QTimer.singleShot(0, self._fit_labels)
 
     def _fit_labels(self):
         self._fit_pending = False
         if self.count() == 0 or self.width() < 50:
             return
+
         from PySide6.QtGui import QFontMetricsF
-        # 每個標籤預留圖標、QSS padding、margin；縮小字級後仍放不下就捲動。
-        space = max(0, self.width() - 4)
+
+        # 預留外框與原生捲動按鈕的安全空間。先縮小整列字級；只有分頁
+        # 數量真的過多、縮到原本下限仍放不下時，才使用尾端省略與捲動。
+        available = max(0, self.width() - 10)
         upper = min(12.0, self._base_point_size)
         chosen = 6.0
+        fits = False
         for half_points in range(round(upper * 2), 11, -1):
             points = half_points / 2.0
             candidate = self.font()
@@ -6725,24 +6740,26 @@ class AdaptiveLeftTabBar(QTabBar):
             metrics = QFontMetricsF(candidate)
             total = 0.0
             for index in range(self.count()):
-                icon_size = self.iconSize().width() + 3 if not self.tabIcon(index).isNull() else 0
-                total += metrics.horizontalAdvance(self.tabText(index)) + icon_size + 12
-            if total <= space:
+                icon_width = self.iconSize().width() + 4 if not self.tabIcon(index).isNull() else 0
+                # 對應工作區 QSS 的左右 padding、margin、border，另留少量 HiDPI 誤差。
+                total += metrics.horizontalAdvance(self.tabText(index)) + icon_width + 23
+            if total <= available:
                 chosen = points
+                fits = True
                 break
+
         if abs(self.font().pointSizeF() - chosen) > 0.1:
-            f = self.font()
-            f.setPointSizeF(chosen)
-            self.setFont(f)
-        # 極窄欄位不強行溢出至鄰欄：必要時由 Qt 尾端省略，完整名稱見 tooltip。
-        if chosen <= 6.0:
-            metrics = QFontMetricsF(self.font())
-            needed = sum(metrics.horizontalAdvance(self.tabText(i)) +
-                         (self.iconSize().width() + 3 if not self.tabIcon(i).isNull() else 0) + 12
-                         for i in range(self.count()))
-            self.setElideMode(Qt.TextElideMode.ElideRight if needed > space else Qt.TextElideMode.ElideNone)
-        else:
-            self.setElideMode(Qt.TextElideMode.ElideNone)
+            fitted_font = self.font()
+            fitted_font.setPointSizeF(chosen)
+            self._applying_fit_font = True
+            try:
+                self.setFont(fitted_font)
+            finally:
+                self._applying_fit_font = False
+
+        self.setElideMode(
+            Qt.TextElideMode.ElideNone if fits else Qt.TextElideMode.ElideRight
+        )
         self.updateGeometry()
         self.update()
 
@@ -6760,9 +6777,135 @@ class AdaptiveLeftTabBar(QTabBar):
 
     def setTabText(self, index, text):
         super().setTabText(index, text)
-        if index >= 0:
-            self.setTabToolTip(index, text)
         self.schedule_fit()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            if self._applying_fit_font:
+                return
+            self._base_point_size = max(9.0, self.font().pointSizeF())
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.schedule_fit()
+
+    def _tab_widget(self):
+        return getattr(self, "workspace_tabs", None)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self._press_index = self.tabAt(self._press_pos)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._press_pos is None or self._press_index < 0 or
+                not (event.buttons() & Qt.MouseButton.LeftButton)):
+            super().mouseMoveEvent(event)
+            return
+        if ((event.position().toPoint() - self._press_pos).manhattanLength() <
+                QApplication.startDragDistance()):
+            super().mouseMoveEvent(event)
+            return
+
+        tabs = self._tab_widget()
+        index = self._press_index
+        self._press_pos = None
+        self._press_index = -1
+        if tabs is None or not 0 <= index < tabs.count():
+            return
+
+        page = tabs.widget(index)
+        tab_id = str(page.property("workspaceTabId") or "")
+        if not tab_id:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(self.MIME_TYPE, tab_id.encode("utf-8"))
+        drag.setMimeData(mime)
+        preview = self.grab(self.tabRect(index))
+        if not preview.isNull():
+            drag.setPixmap(preview)
+            drag.setHotSpot(event.position().toPoint() - self.tabRect(index).topLeft())
+        drag.exec(Qt.DropAction.MoveAction)
+
+    def mouseReleaseEvent(self, event):
+        self._press_pos = None
+        self._press_index = -1
+        super().mouseReleaseEvent(event)
+
+    def _accepts_workspace_drag(self, event):
+        source = event.source()
+        return (isinstance(source, MovableWorkspaceTabBar) and
+                event.mimeData().hasFormat(self.MIME_TYPE))
+
+    def _insertion_index(self, position):
+        index = self.tabAt(position)
+        if index < 0:
+            return self.count()
+        if position.x() > self.tabRect(index).center().x():
+            index += 1
+        return index
+
+    def dragEnterEvent(self, event):
+        if self._accepts_workspace_drag(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if self._accepts_workspace_drag(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        if not self._accepts_workspace_drag(event):
+            event.ignore()
+            return
+        source_tabs = event.source()._tab_widget()
+        target_tabs = self._tab_widget()
+        owner = getattr(target_tabs, "workspace_owner", None)
+        tab_id = bytes(event.mimeData().data(self.MIME_TYPE)).decode("utf-8")
+        if (owner is None or source_tabs is None or
+                not owner._move_workspace_tab_by_id(
+                    tab_id, target_tabs, self._insertion_index(event.position().toPoint())
+                )):
+            event.ignore()
+            return
+        event.acceptProposedAction()
+
+    def contextMenuEvent(self, event):
+        index = self.tabAt(event.pos())
+        tabs = self._tab_widget()
+        owner = getattr(tabs, "workspace_owner", None)
+        if index < 0 or owner is None:
+            super().contextMenuEvent(event)
+            return
+        page = tabs.widget(index)
+        tab_id = str(page.property("workspaceTabId") or "")
+        menu = QMenu(self)
+        for key, label in (("left", "移到左欄"), ("center", "移到中欄"), ("right", "移到右欄")):
+            target = owner._workspace_tab_columns.get(key)
+            action = menu.addAction(label)
+            action.setEnabled(target is not tabs)
+            action.triggered.connect(
+                lambda checked=False, tid=tab_id, destination=target:
+                owner._move_workspace_tab_by_id(tid, destination, destination.count())
+            )
+        menu.addSeparator()
+        menu.addAction("還原預設分頁配置", owner._reset_workspace_tab_layout)
+        menu.exec(event.globalPos())
+
+
+class MovableWorkspaceTabWidget(QTabWidget):
+    """具有一致外觀與跨欄拖放能力的工作區分頁容器。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.workspace_owner = None
+        bar = MovableWorkspaceTabBar(self)
+        bar.workspace_tabs = self
+        self.setTabBar(bar)
 
 
 # V19: only the popup is widened; the form's QComboBox geometry remains unchanged.
@@ -7336,7 +7479,9 @@ class ItemSearchApp(QWidget):
         self.apply_equip_button.setVisible(True)
         self.clear_field_button.setVisible(True)
         self.set_edit_lock(part_name, "裝備")
-        ui["equip"].setStyleSheet("background-color: #ff0000;")
+        ui["equip"].setStyleSheet(
+            "background-color: palette(highlight); color: palette(highlighted-text);"
+        )
         self._set_enchant_tool_target(part_name, "裝備", equipment_name)
         return True
 
@@ -7457,7 +7602,9 @@ class ItemSearchApp(QWidget):
         cards[slot_id].setText(enchant_name)
 
         # 保留紅底目標，讓使用者可連續設定其他洞位。
-        ui["equip"].setStyleSheet("background-color: #ff0000;")
+        ui["equip"].setStyleSheet(
+            "background-color: palette(highlight); color: palette(highlighted-text);"
+        )
         self.current_edit_label.setText(
             tr("label.current_part_detail", part=part_name, label="裝備")
         )
@@ -7628,7 +7775,9 @@ class ItemSearchApp(QWidget):
         self.apply_equip_button.setVisible(True)
         self.clear_field_button.setVisible(True)
         self.set_edit_lock(part_name, "裝備")
-        ui["equip"].setStyleSheet("background-color: #ff0000;")
+        ui["equip"].setStyleSheet(
+            "background-color: palette(highlight); color: palette(highlighted-text);"
+        )
         self._set_lapine_upgrade_tool_target(part_name, "裝備", equipment_name)
         return True
 
@@ -9434,6 +9583,8 @@ class ItemSearchApp(QWidget):
         mode = cfg.get("cast_bar_display_mode", "bar")
         self.cast_bar_display_mode = mode if mode in ("bar", "text") else "bar"
         self.workspace_splitter_sizes = cfg.get("workspace_splitter_sizes", [330, 577, 715])
+        self.workspace_tab_layout = cfg.get("workspace_tab_layout", {})
+        self.workspace_tab_focus = cfg.get("workspace_tab_focus", {})
 
         kro_setting = cfg.get(
             "load_kro_equipment_data", self.load_kro_equipment_data
@@ -9469,6 +9620,12 @@ class ItemSearchApp(QWidget):
         sizes = self._current_workspace_sizes()
         if sizes:
             cfg["workspace_splitter_sizes"] = sizes
+        tab_layout = self._current_workspace_tab_layout()
+        if tab_layout:
+            cfg["workspace_tab_layout"] = tab_layout
+        tab_focus = self._current_workspace_tab_focus()
+        if tab_focus:
+            cfg["workspace_tab_focus"] = tab_focus
         try:
             with open(self._config_path(), "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -9501,6 +9658,156 @@ class ItemSearchApp(QWidget):
         sizes = splitter.sizes()
         return sizes if len(sizes) == 3 and all(x > 0 for x in sizes) else None
 
+    def _current_workspace_tab_layout(self):
+        columns = getattr(self, "_workspace_tab_columns", None)
+        if not columns:
+            return None
+        layout = {}
+        for name, tabs in columns.items():
+            layout[name] = [
+                str(tabs.widget(index).property("workspaceTabId"))
+                for index in range(tabs.count())
+                if tabs.widget(index).property("workspaceTabId")
+            ]
+        return layout
+
+    def _current_workspace_tab_focus(self):
+        """以穩定分頁 ID 記錄三欄目前顯示的頁面，不依賴可變索引。"""
+        columns = getattr(self, "_workspace_tab_columns", None)
+        if not columns:
+            return None
+        focus = {}
+        for name, tabs in columns.items():
+            page = tabs.currentWidget()
+            tab_id = page.property("workspaceTabId") if page is not None else None
+            if tab_id:
+                focus[name] = str(tab_id)
+        return focus
+
+    def _restore_workspace_tab_focus(self):
+        saved = getattr(self, "workspace_tab_focus", {})
+        if not isinstance(saved, dict):
+            return
+        restored = set()
+        for column in ("left", "center", "right"):
+            tab_id = saved.get(column)
+            if not isinstance(tab_id, str) or not tab_id or tab_id in restored:
+                continue
+            tabs, index, _page = self._find_workspace_tab(tab_id)
+            if tabs is not None and index >= 0:
+                tabs.setCurrentIndex(index)
+                restored.add(tab_id)
+
+    def _find_workspace_tab(self, tab_id):
+        for tabs in getattr(self, "_workspace_tab_columns", {}).values():
+            for index in range(tabs.count()):
+                page = tabs.widget(index)
+                if str(page.property("workspaceTabId") or "") == str(tab_id):
+                    return tabs, index, page
+        return None, -1, None
+
+    def _workspace_tabs_for_page(self, page):
+        for tabs in getattr(self, "_workspace_tab_columns", {}).values():
+            index = tabs.indexOf(page)
+            if index >= 0:
+                return tabs, index
+        return None, -1
+
+    def _activate_workspace_page(self, page):
+        tabs, index = self._workspace_tabs_for_page(page)
+        if tabs is None:
+            return False
+        tabs.setCurrentIndex(index)
+        return True
+
+    def _move_workspace_tab_by_id(self, tab_id, target_tabs, target_index):
+        source_tabs, source_index, page = self._find_workspace_tab(tab_id)
+        if source_tabs is None or target_tabs is None or page is None:
+            return False
+        target_index = max(0, min(int(target_index), target_tabs.count()))
+        if source_tabs is target_tabs and target_index > source_index:
+            target_index -= 1
+        if source_tabs is target_tabs and target_index == source_index:
+            source_tabs.setCurrentIndex(source_index)
+            return True
+
+        text = source_tabs.tabText(source_index)
+        icon = source_tabs.tabIcon(source_index)
+        tooltip = source_tabs.tabToolTip(source_index)
+        whats_this = source_tabs.tabWhatsThis(source_index)
+        enabled = source_tabs.isTabEnabled(source_index)
+        data = source_tabs.tabBar().tabData(source_index)
+        source_tabs.removeTab(source_index)
+        new_index = target_tabs.insertTab(target_index, page, icon, text)
+        target_tabs.setTabToolTip(new_index, tooltip)
+        target_tabs.setTabWhatsThis(new_index, whats_this)
+        target_tabs.setTabEnabled(new_index, enabled)
+        target_tabs.tabBar().setTabData(new_index, data)
+        target_tabs.setCurrentIndex(new_index)
+
+        if not getattr(self, "_restoring_workspace_tabs", False):
+            self.workspace_tab_layout = self._current_workspace_tab_layout()
+            self.save_config()
+        return True
+
+    def _reset_workspace_tab_layout(self):
+        defaults = {
+            "left": ("character", "equipment", "buff"),
+            "center": ("search", "function"),
+            "right": ("current_effect", "set_effect", "total_effect", "damage", "defense"),
+        }
+        self._restoring_workspace_tabs = True
+        try:
+            for column, tab_ids in defaults.items():
+                target = self._workspace_tab_columns[column]
+                for index, tab_id in enumerate(tab_ids):
+                    self._move_workspace_tab_by_id(tab_id, target, index)
+        finally:
+            self._restoring_workspace_tabs = False
+        self.workspace_tab_layout = self._current_workspace_tab_layout()
+        self.save_config()
+
+    def _initialize_workspace_tabs(self, pages):
+        self._workspace_tab_columns = {
+            "left": self.left_tabs,
+            "center": self.center_tabs,
+            "right": self.sim_tabs,
+        }
+        self._workspace_tab_pages = dict(pages)
+        for tabs in self._workspace_tab_columns.values():
+            tabs.workspace_owner = self
+            tabs.currentChanged.connect(
+                lambda index, source=tabs: self.on_tab_changed(index, source)
+            )
+        for tab_id, page in self._workspace_tab_pages.items():
+            page.setProperty("workspaceTabId", tab_id)
+
+        saved = getattr(self, "workspace_tab_layout", {})
+        if not isinstance(saved, dict):
+            return
+        known_ids = set(self._workspace_tab_pages)
+        saved_columns = {}
+        for column in ("left", "center", "right"):
+            value = saved.get(column, [])
+            saved_columns[column] = value if isinstance(value, list) else []
+        requested_ids = [
+            tab_id
+            for column in ("left", "center", "right")
+            for tab_id in saved_columns[column]
+            if tab_id in known_ids
+        ]
+        if not requested_ids or len(requested_ids) != len(set(requested_ids)):
+            return
+        self._restoring_workspace_tabs = True
+        try:
+            for column in ("left", "center", "right"):
+                target = self._workspace_tab_columns[column]
+                for target_index, tab_id in enumerate(saved_columns[column]):
+                    if tab_id in known_ids:
+                        self._move_workspace_tab_by_id(tab_id, target, target_index)
+        finally:
+            self._restoring_workspace_tabs = False
+
     def _restore_workspace_sizes(self):
         splitter = getattr(self, "workspace_splitter", None)
         if splitter is None:
@@ -9517,21 +9824,19 @@ class ItemSearchApp(QWidget):
         """Apply theme-aware outline icons to existing tabs and quick tools."""
         palette = self.palette()
         color = palette.color(QPalette.WindowText).name()
-        tab_icons = (
-            (getattr(self, "left_tabs", None),
-             ("character", "equipment", "buff")),
-            (getattr(self, "center_tabs", None),
-             ("search", "function", "damage")),
-            (getattr(self, "sim_tabs", None),
-             ("effect", "combo", "total", "damage", "defense")),
-        )
-        for tabs, icon_keys in tab_icons:
-            if tabs is None:
-                continue
-            for index, key in enumerate(icon_keys):
-                if index < tabs.count():
-                    tabs.setTabIcon(index, _next_vector_icon(key, color))
+        tab_icons = {
+            "character": "character", "equipment": "equipment", "buff": "buff",
+            "search": "search", "function": "function",
+            "current_effect": "effect", "set_effect": "combo", "total_effect": "total",
+            "damage": "damage", "defense": "defense",
+        }
+        for tab_id, key in tab_icons.items():
+            tabs, index, _page = self._find_workspace_tab(tab_id)
+            if tabs is not None:
+                tabs.setTabIcon(index, _next_vector_icon(key, color))
+        for tabs in getattr(self, "_workspace_tab_columns", {}).values():
             tabs.setIconSize(QSize(15, 15))
+            tabs.tabBar().schedule_fit()
         for key, button in getattr(self, "_next_quick_buttons", {}).items():
             button.setIcon(_next_vector_icon(key, color))
 
@@ -10274,11 +10579,11 @@ class ItemSearchApp(QWidget):
                 width: 10px; background: transparent; margin: 0;
             }
             QSplitter#workspaceSplitter QScrollBar::handle:vertical {
-                background: #647D98; border-radius: 5px; min-height: 28px;
+                background: palette(mid); border-radius: 5px; min-height: 28px;
                 margin: 2px;
             }
             QSplitter#workspaceSplitter QScrollBar::handle:vertical:hover {
-                background: #38A6E0;
+                background: palette(highlight);
             }
             QSplitter#workspaceSplitter QScrollBar::add-line:vertical,
             QSplitter#workspaceSplitter QScrollBar::sub-line:vertical {
@@ -10288,11 +10593,11 @@ class ItemSearchApp(QWidget):
                 height: 10px; background: transparent; margin: 0;
             }
             QSplitter#workspaceSplitter QScrollBar::handle:horizontal {
-                background: #647D98; border-radius: 5px; min-width: 28px;
+                background: palette(mid); border-radius: 5px; min-width: 28px;
                 margin: 2px;
             }
             QSplitter#workspaceSplitter QScrollBar::handle:horizontal:hover {
-                background: #38A6E0;
+                background: palette(highlight);
             }
             QSplitter#workspaceSplitter QScrollBar::add-line:horizontal,
             QSplitter#workspaceSplitter QScrollBar::sub-line:horizontal {
@@ -10358,19 +10663,14 @@ class ItemSearchApp(QWidget):
             view = combo.view()
             view.setStyleSheet(view.styleSheet() + """
                 QScrollBar:vertical { width: 11px; background: palette(base); margin: 0; }
-                QScrollBar::handle:vertical { background: #647D98; border-radius: 5px; min-height: 26px; margin: 1px; }
-                QScrollBar::handle:vertical:hover { background: #38A6E0; }
+                QScrollBar::handle:vertical { background: palette(mid); border-radius: 5px; min-height: 26px; margin: 1px; }
+                QScrollBar::handle:vertical:hover { background: palette(highlight); }
                 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
                 QScrollBar:horizontal { height: 11px; background: palette(base); margin: 0; }
-                QScrollBar::handle:horizontal { background: #647D98; border-radius: 5px; min-width: 26px; margin: 1px; }
-                QScrollBar::handle:horizontal:hover { background: #38A6E0; }
+                QScrollBar::handle:horizontal { background: palette(mid); border-radius: 5px; min-width: 26px; margin: 1px; }
+                QScrollBar::handle:horizontal:hover { background: palette(highlight); }
                 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
             """)
-        # 左側功能分頁是固定三個，不使用左右捲動箭頭；只縮小本列的 padding。
-        # 上方多專案工作空間的 AdaptiveWorkspaceTabBar 仍保留捲動按鈕。
-        self.left_tabs.setStyleSheet(self.left_tabs.styleSheet() + """
-            QTabBar::tab { padding: 5px 3px; margin-right: 0px; }
-        """)
 
     def _save_workspace_sizes(self):
         sizes = self._current_workspace_sizes()
@@ -10717,10 +11017,12 @@ class ItemSearchApp(QWidget):
         for v in self.refine_inputs_ui.values():
             if "note" in v:
                 v["note"].setStyleSheet("")
-        text_widget_ui.setStyleSheet("background-color: #ff0000;")
+        text_widget_ui.setStyleSheet(
+            "background-color: palette(highlight); color: palette(highlighted-text);"
+        )
 
         self.result_output.setPlainText(text_widget.toPlainText())
-        self.tab_widget.setCurrentIndex(self.function_tab_index)
+        self._activate_workspace_page(self.function_tab_page)
 
         QTextEdit.mousePressEvent(text_widget, event)  # 保留原始點擊事件行為
 
@@ -10774,15 +11076,17 @@ class ItemSearchApp(QWidget):
         else:
             viewer.deactivate()
 
-    def on_tab_changed(self, index):
-        if index == self.function_tab_index:
+    def on_tab_changed(self, index, tabs=None):
+        tabs = tabs or self.tab_widget
+        current_page = tabs.widget(index) if 0 <= index < tabs.count() else None
+        if current_page is getattr(self, "function_tab_page", None):
             self.update_function_selector()
             self.update_all_notes_from_functions()  # ⬅️ 加這一行
 
-        self.tab_widget.adjustSize()
+        tabs.adjustSize()
 
         QTimer.singleShot(50, lambda: (
-            self.tab_widget.repaint(),
+            tabs.repaint(),
         ))
 
     def update_all_notes_from_functions(self):
@@ -10963,9 +11267,9 @@ class ItemSearchApp(QWidget):
     
     def update_skill_food_tab_checked_count(self, *_args):
         """更新「增益技能／料理」分頁標題中的已勾選數量。"""
-        tab_widget = getattr(self, "skill_food_tab_widget", None)
-        tab_index = getattr(self, "skill_food_tab_index", None)
-        if tab_widget is None or tab_index is None:
+        page = getattr(self, "skill_food_tab_page", None)
+        tab_widget, tab_index = self._workspace_tabs_for_page(page)
+        if tab_widget is None or tab_index < 0:
             return
 
         checked_count = sum(
@@ -10974,6 +11278,7 @@ class ItemSearchApp(QWidget):
         )
         base_title = tr("tab.buff_skill_food")
         tab_widget.setTabText(tab_index, f"{base_title} ({checked_count})")
+        tab_widget.tabBar().schedule_fit()
 
     def filter_skill_list(self):
         keyword = self.skill_search_bar.text().strip().lower()
@@ -12497,7 +12802,8 @@ class ItemSearchApp(QWidget):
                 QMessageBox.warning(self, "工作空間儲存失敗", str(exc))
                 event.ignore()
                 return
-            self._save_workspace_sizes()
+            # 同時保存三欄寬度、分頁位置與目前選中的分頁。
+            self.save_config()
             event.accept()
             return
 
@@ -12522,7 +12828,8 @@ class ItemSearchApp(QWidget):
                 QMessageBox.warning(self, "工作空間儲存失敗", str(exc))
                 event.ignore()
                 return
-            self._save_workspace_sizes()
+            # 同時保存三欄寬度、分頁位置與目前選中的分頁。
+            self.save_config()
             event.accept()
         else:
             event.ignore()
@@ -14340,9 +14647,8 @@ class ItemSearchApp(QWidget):
         
         # ===== 左側：角色能力與裝備分頁 =====
         # 1. 建立分頁元件
-        tab_widget = QTabWidget()
+        tab_widget = MovableWorkspaceTabWidget()
         tab_widget.setObjectName("leftWorkspaceTabs")
-        tab_widget.setTabBar(AdaptiveLeftTabBar(tab_widget))
         # 2. 為每個分頁建立 ScrollArea → 放內容
         # === 分頁1：角色能力值 ===
         char_scroll = QScrollArea()
@@ -14719,7 +15025,9 @@ class ItemSearchApp(QWidget):
                 self.clear_field_button.setVisible(True)
                     
                 self.set_edit_lock(part_label, label_name)
-                input_field.setStyleSheet("background-color: #ff0000;")  # 紅
+                input_field.setStyleSheet(
+                    "background-color: palette(highlight); color: palette(highlighted-text);"
+                )
                 self._set_enchant_tool_target(
                     part_label, label_name, input_field.text().strip()
                 )
@@ -14729,7 +15037,7 @@ class ItemSearchApp(QWidget):
                 self.search_input.setFocus()  # ✅ 把焦點移到搜尋欄
                 # ✅ 若不是詞條，就切回裝備查詢分頁
                 if label_name != "note":
-                    self.tab_widget.setCurrentIndex(self.search_tab_index)
+                    self._activate_workspace_page(self.search_tab_page)
 
                 text = input_field.text().strip()
                 if text:
@@ -15183,8 +15491,7 @@ class ItemSearchApp(QWidget):
         skill_layout.addWidget(scroll, stretch=1)
 
         # 加入主分頁，並保存分頁物件與索引供勾選數量即時更新。
-        self.skill_food_tab_widget = tab_widget
-        self.skill_food_tab_index = tab_widget.addTab(skill_page, tr("tab.buff_skill_food"))
+        tab_widget.addTab(skill_page, tr("tab.buff_skill_food"))
         self.update_skill_food_tab_checked_count()
 
 
@@ -15264,7 +15571,7 @@ class ItemSearchApp(QWidget):
 
         # ===== 中間：裝備查詢區塊 =====
         # 建立 TabWidget
-        self.tab_widget = QTabWidget()  # 保留既有程式中對中欄分頁的引用
+        self.tab_widget = MovableWorkspaceTabWidget()  # 保留既有程式中對中欄分頁的引用
         self.center_tabs = self.tab_widget
         self.center_tabs.setObjectName("centerWorkspaceTabs")
 
@@ -15280,7 +15587,7 @@ class ItemSearchApp(QWidget):
         equip_tab = QWidget()
         equip_layout = QVBoxLayout(equip_tab)
         equip_layout.addWidget(middle_scroll)
-        self.search_tab_index = self.tab_widget.addTab(equip_tab, tr("tab.equipment_search"))
+        self.tab_widget.addTab(equip_tab, tr("tab.equipment_search"))
 
 
         # ▶️ 編輯狀態 + 解除同步按鈕 + 全域精煉選單
@@ -15515,7 +15822,7 @@ class ItemSearchApp(QWidget):
         function_layout.addWidget(self.syntax_result_box)
 
         # 分頁加入
-        self.function_tab_index = self.tab_widget.addTab(function_tab, tr("tab.function_commands"))
+        self.tab_widget.addTab(function_tab, tr("tab.function_commands"))
 
         # # ===== 中間：RO 傷害視覺化（本機 GRF，唯讀） =====
         # # 僅在首次開啟分頁時建立 GRF 索引，避免拖慢主畫面初始化。
@@ -15580,7 +15887,7 @@ class ItemSearchApp(QWidget):
 
 
         # === 效果解析分頁（兩個頁籤） ===
-        self.sim_tabs = QTabWidget()
+        self.sim_tabs = MovableWorkspaceTabWidget()
         right_layout.addWidget(self.sim_tabs)
 
         # 分頁1：單件裝備效果
@@ -16276,18 +16583,45 @@ class ItemSearchApp(QWidget):
         self.workspace_splitter.setStretchFactor(1, 38)
         self.workspace_splitter.setStretchFactor(2, 35)
         self.setLayout(main_layout)
+        self.function_tab_page = function_tab
+        self.search_tab_page = equip_tab
+        self.skill_food_tab_page = skill_page
+        self._initialize_workspace_tabs({
+            "character": char_scroll,
+            "equipment": equip_page,
+            "buff": skill_page,
+            "search": equip_tab,
+            "function": function_tab,
+            "current_effect": self.sim_effect_text,
+            "set_effect": self.combo_effect_text,
+            "total_effect": total_tab_widget,
+            "damage": self.custom_calc_tab,
+            "defense": self.body_custom_calc_tab,
+        })
+        # 分頁位置先還原完成，再依穩定 ID 選回三欄上次關閉時顯示的頁面。
+        self._restore_workspace_tab_focus()
+        self.update_skill_food_tab_checked_count()
         self._apply_workspace_style()
-        self.left_tabs.tabBar().schedule_fit()
         # V4: explanatory tooltips preserve tab labels and existing connections.
-        tab_hints = (
-            (self.left_tabs, ("角色屬性及狀態設定", "裝備與卡片配置", "技能、料理與輔助效果")),
-            (self.center_tabs, ("查找與檢視裝備資料", "函數語法與效果編輯", "本機 GRF 木樁與 RO 傷害數字，模擬詠唱／延遲／冷卻")),
-            (self.sim_tabs, ("檢視效果解析", "檢視套裝效果", "檢視總效果", "傷害試算（可另開多技能連段視窗）", "減傷試算")),
-        )
-        for tabs, hints in tab_hints:
-            for index, hint in enumerate(hints):
-                if index < tabs.count():
-                    tabs.setTabToolTip(index, hint)
+        tab_hints = {
+            "character": "角色屬性及狀態設定",
+            "equipment": "裝備與卡片配置",
+            "buff": "技能、料理與輔助效果",
+            "search": "查找與檢視裝備資料",
+            "function": "函數語法與效果編輯",
+            "current_effect": "檢視效果解析",
+            "set_effect": "檢視套裝效果",
+            "total_effect": "檢視總效果",
+            "damage": "傷害試算（可另開多技能連段視窗）",
+            "defense": "減傷試算",
+        }
+        for tab_id, hint in tab_hints.items():
+            tabs, index, _page = self._find_workspace_tab(tab_id)
+            if tabs is not None:
+                tabs.setTabToolTip(
+                    index,
+                    f"{hint}\n可拖曳到左、中、右欄；也可按右鍵選擇位置。",
+                )
         # 介面初次完成佈局後再還原大小，避免早期 resize 覆蓋分隔設定。
         QTimer.singleShot(0, self._restore_workspace_sizes)
 
@@ -16323,7 +16657,6 @@ class ItemSearchApp(QWidget):
         self.on_condition_kind_changed()
         self.function_selector.currentIndexChanged.connect(self.on_function_changed)
         self.on_function_changed()
-        self.tab_widget.currentChanged.connect(self.on_tab_changed)
         # 綁定輸入欄事件（動態更新）
         #self.input_fields["DEX"].editingFinished.connect(self.update_dex_int_half_note)
         #self.input_fields["INT"].editingFinished.connect(self.update_dex_int_half_note)
@@ -18065,7 +18398,8 @@ def prepare_update_notes_dialog(parent, url, on_finished):
     """Load notes invisibly, then report a ready dialog or None (Qt GUI thread).
 
     Main window is displayed independently; only show the notes dialog after
-    QWebEngineView reports a successful load.
+    QWebEngineView reports a successful load. Once shown, the dialog is modal
+    within this application and remains above every window opened by it.
     """
     try:
         from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -18078,24 +18412,143 @@ def prepare_update_notes_dialog(parent, url, on_finished):
         return None
 
     class UpdateNotesDialog(QDialog):
-        """版本檢查僅在公告實際顯示後開始，不阻塞公告載入。"""
+        """公告顯示時固定在本程式最上層，但不設成全系統置頂。"""
+
+        def __init__(self, owner=None):
+            # WebEngine 載入期間仍維持獨立 top-level，避免建立瀏覽器原生視窗時
+            # 讓主畫面發生 hide/show；透過 transient parent 建立原生擁有關係。
+            super().__init__(None)
+            self._notes_owner = owner
+            self._front_raise_pending = False
+            self._application_filter_installed = False
+            self._attention_flash_serial = 0
+            self.setObjectName("updateNotesDialog")
+            self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            # 外框永遠保留相同寬度，閃爍時只換顏色，不會讓內容左右跳動。
+            self.setStyleSheet("""
+                QDialog#updateNotesDialog {
+                    border: 4px solid transparent;
+                }
+                QDialog#updateNotesDialog[attentionFlash="true"] {
+                    border-color: palette(highlight);
+                }
+            """)
+            # 由全域事件篩選器實作「應用程式內模態」。若使用 Qt 原生
+            # ApplicationModal，背景點擊會在到達事件篩選器前被丟棄，
+            # 因而無法依需求讓公告閃爍提示。
+            self.setWindowModality(Qt.WindowModality.NonModal)
+
+            if owner is not None:
+                try:
+                    owner.winId()
+                    self.winId()
+                    owner_handle = owner.windowHandle()
+                    dialog_handle = self.windowHandle()
+                    if owner_handle is not None and dialog_handle is not None:
+                        dialog_handle.setTransientParent(owner_handle)
+                except (AttributeError, RuntimeError):
+                    pass
+
+        def _keep_in_front(self):
+            self._front_raise_pending = False
+            if not self.isVisible():
+                return
+            self.raise_()
+            self.activateWindow()
+
+        def _schedule_keep_in_front(self):
+            if self._front_raise_pending or not self.isVisible():
+                return
+            self._front_raise_pending = True
+            QTimer.singleShot(0, self._keep_in_front)
+
+        def _set_attention_border(self, serial, active):
+            if serial != self._attention_flash_serial or not self.isVisible():
+                return
+            self.setProperty("attentionFlash", bool(active))
+            style = self.style()
+            style.unpolish(self)
+            style.polish(self)
+            self.update()
+
+        def _flash_attention(self):
+            """點到公告以外的程式區域時，讓公告本身短暫閃爍。"""
+            if not self.isVisible():
+                return
+            self._attention_flash_serial += 1
+            serial = self._attention_flash_serial
+            self._schedule_keep_in_front()
+            # 只閃爍視窗四周的主題高亮框；網頁與文字內容維持原樣。
+            for delay, active in (
+                    (0, True), (120, False),
+                    (240, True), (360, False),
+                    (480, True), (650, False)):
+                QTimer.singleShot(
+                    delay,
+                    lambda s=serial, value=active:
+                    self._set_attention_border(s, value),
+                )
+
+        def eventFilter(self, watched, event):
+            # 若程式在公告顯示期間建立或嘗試啟用另一個 top-level 視窗，
+            # 下一輪事件立即把公告放回最上層。外部應用程式不受影響。
+            if self.isVisible() and isinstance(watched, QWidget):
+                watched_window = watched.window()
+                outside_dialog = watched_window is not self
+                event_type = event.type()
+                pointer_attention_events = (
+                        QEvent.Type.MouseButtonPress,
+                        QEvent.Type.MouseButtonDblClick,
+                        QEvent.Type.NonClientAreaMouseButtonPress,
+                )
+                if outside_dialog and event_type in pointer_attention_events:
+                    self._flash_attention()
+                    # 公告為應用程式內模態；不要讓背景點擊觸發原功能。
+                    return True
+                blocked_background_events = (
+                    QEvent.Type.MouseButtonRelease,
+                    QEvent.Type.MouseMove,
+                    QEvent.Type.Wheel,
+                    QEvent.Type.KeyPress,
+                    QEvent.Type.KeyRelease,
+                    QEvent.Type.Shortcut,
+                    QEvent.Type.ShortcutOverride,
+                    QEvent.Type.TouchBegin,
+                    QEvent.Type.TouchUpdate,
+                    QEvent.Type.TouchEnd,
+                )
+                if outside_dialog and event_type in blocked_background_events:
+                    return True
+                if (outside_dialog and watched.isWindow() and
+                        event_type in (QEvent.Type.Show, QEvent.Type.WindowActivate)):
+                    self._flash_attention()
+            return False
+
         def showEvent(self, event):
             super().showEvent(event)
+            app = QApplication.instance()
+            if app is not None and not self._application_filter_installed:
+                app.installEventFilter(self)
+                self._application_filter_installed = True
+            self._schedule_keep_in_front()
             if not getattr(self, "_version_check_started", False):
                 self._version_check_started = True
                 QTimer.singleShot(0, start_version_check)
 
-    # v58: Keep the announcement as an independent top-level window.
-    # Parenting QDialog to the main window can trigger a native parent-window
-    # hide/show transition when WebEngine creates or exposes its own window.
-    # Both startup and manual flows retain a strong Python reference until closed.
-    dialog = UpdateNotesDialog(None)
-    # v57: loading the hidden browser must not activate the announcement window.
-    # The user may still click the dialog normally after it appears.
-    dialog.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        def done(self, result):
+            self._attention_flash_serial += 1
+            self.setProperty("attentionFlash", False)
+            app = QApplication.instance()
+            if app is not None and self._application_filter_installed:
+                app.removeEventFilter(self)
+                self._application_filter_installed = False
+            super().done(result)
+
+    # WebEngine 在隱藏狀態完成載入；顯示時才啟用應用程式內模態與最上層保護。
+    # 不使用 WindowStaysOnTopHint，避免公告壓在其他應用程式之上。
+    dialog = UpdateNotesDialog(parent)
     dialog.setWindowTitle("更新內容")
     dialog.resize(760, 580)
-    dialog.setModal(False)
     layout = QVBoxLayout(dialog)
     # Only user-clicked links open in the OS browser. The announcement itself,
     # Markdown fetch, scripts and other page resources remain inside WebEngine.
