@@ -210,6 +210,7 @@
   "message.rrf_json_path_missing": "No JSON output path was received from rrf_to_App.py",
   "message.json_file_not_found": "JSON file not found: {path}",
   "message.update_file_selection_tip": "Checked items indicate local data is outdated. Manually check items only when needed.",
+  "message.local_mode_update_selection_tip": "Local-source mode directly selects every file that can be rebuilt locally without checking whether it is outdated; all other files remain unchecked.",
   "label.current_version": "Current Version",
   "label.latest_version": "Latest Version",
   "message.program_update_available": "New main program version detected: {local_ver} → {remote_ver}",

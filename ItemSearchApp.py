@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.56-261126"
+Version = "v0.9.59-261126"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -734,7 +734,7 @@ class GoogleTranslateWorker(QThread):
 
 
 from PySide6.QtWidgets import QProgressDialog, QMessageBox, QDialog
-from recompile_service import RecompileService
+from recompile_service import RecompileService, find_outdated_data_files
 
 
 class LoadingDialog(QDialog):
@@ -4987,6 +4987,60 @@ ZIP_URL_TEMPLATE = (#使用https://download.githubcdn.com/?url= 代理
 )
 
 
+def build_data_update_items(include_kro=False):
+    """「刪除資料」畫面與更新公告共用的資料檔檢查清單。"""
+    items = [
+        ("EquipmentProperties.lua", "data/EquipmentProperties.lua"),
+        ("iteminfo_new.lua", "data/iteminfo_new.lua"),
+        ("EnchantList.lua", "data/EnchantList.lua"),
+        ("ItemDBNameTbl.lua", "data/ItemDBNameTbl.lua"),
+        ("ItemReformSystem.lua", "data/ItemReformSystem.lua"),
+        ("stateiconinfo.lua", "data/stateiconinfo.lua"),
+        ("EFSTIDs.lua", "data/EFSTIDs.lua"),
+        ("lapineupgradebox.lub", "data/lapineupgradebox.lub"),
+        ("User_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
+        ("User_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
+        ("skill_tree.yml", "data/skill_tree.yml"),
+        ("skilltreeview.lub", "data/skilltreeview.lub"),
+        ("skillneme.csv", "data/skillneme.csv"),
+        ("skillbuff.lua", "data/skillbuff.lua"),
+        ("all_skill_entries.py", "data/all_skill_entries.py"),
+        ("job_dict.py", "data/job_dict.py"),
+        ("EnchantName.lua", "data/EnchantName.lua"),
+        ("lapine_random_options.json", "data/lapine_random_options.json"),
+    ]
+    if include_kro:
+        items.extend([
+            ("KRO_itemInfo_true.lua", "data/KRO_itemInfo_true.lua"),
+            ("KRO_equipmentproperties.lua", "data/KRO_equipmentproperties.lua"),
+        ])
+    return items
+
+
+# 本機來源模式的 local_fill_missing() 確實能從 TWRO／GRF 重建的檔案。
+# 其餘檔案仍顯示於刪除資料清單，但不應由本機模式預設勾選。
+LOCAL_REBUILDABLE_DATA_FILES = frozenset({
+    "iteminfo_new.lua",
+    "EquipmentProperties.lua",
+    "EnchantList.lua",
+    "ItemDBNameTbl.lua",
+    "ItemReformSystem.lua",
+    "stateiconinfo.lua",
+    "EFSTIDs.lua",
+    "lapineupgradebox.lub",
+})
+
+
+def apply_data_update_selection_policy(scanned_files, update_mode):
+    """依更新模式決定 UI 預設勾選；本機模式只看能否由本機重建。"""
+    if update_mode != "local_only":
+        return list(scanned_files)
+    return [
+        (filename, filename in LOCAL_REBUILDABLE_DATA_FILES)
+        for filename, _is_outdated in scanned_files
+    ]
+
+
 def read_remote_version_github(timeout: int = 8) -> str:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -5639,10 +5693,12 @@ class FileSelectionDialog(QDialog):#刪除清單
     files: [(檔名, 預設是否勾選)]
     base_path: 檔案所在資料夾
     """
-    def __init__(self, files, base_path, parent=None, program_update_info=None):
+    def __init__(self, files, base_path, parent=None, program_update_info=None,
+                 update_mode="online_only"):
         super().__init__(parent)
         self.program_update_info = program_update_info or {}
         self.has_program_update = bool(self.program_update_info.get("available"))
+        self.update_mode = update_mode
 
         self.setWindowTitle(tr("window.delete_files"))
         self.resize(500, 500)
@@ -5654,6 +5710,11 @@ class FileSelectionDialog(QDialog):#刪除清單
         layout = QVBoxLayout(self)
 
         desc_lines = [tr("message.update_file_selection_tip")]
+        if self.update_mode == "local_only":
+            desc_lines.append(tr(
+                "message.local_mode_update_selection_tip",
+                "本機來源模式會直接勾選所有可由本機重建的資料，不判斷是否過時；其他檔案維持未勾選。",
+            ))
         if self.has_program_update:
             local_ver = self.program_update_info.get("local_ver", tr("label.current_version"))
             remote_ver = self.program_update_info.get("remote_ver", tr("label.latest_version"))
@@ -11691,34 +11752,7 @@ class ItemSearchApp(QWidget):
         data_folder = os.path.join(os.getcwd(), "data")
         program_update_info = program_update_info or {}
 
-        items = [
-            ("EquipmentProperties.lua", "data/EquipmentProperties.lua"),
-            ("iteminfo_new.lua",        "data/iteminfo_new.lua"),            
-            ("EnchantList.lua",         "data/EnchantList.lua"),
-            ("ItemDBNameTbl.lua",       "data/ItemDBNameTbl.lua"),
-            ("ItemReformSystem.lua",    "data/ItemReformSystem.lua"),
-            ("stateiconinfo.lua",         "data/stateiconinfo.lua"),
-            ("EFSTIDs.lua",             "data/EFSTIDs.lua"),
-            ("lapineupgradebox.lub",       "data/lapineupgradebox.lub"),
-            ("User_iteminfo_new.lua",        "data/USER_iteminfo_new.lua"),
-            ("User_EquipmentProperties.lua","data/USER_EquipmentProperties.lua"),
-            ("skill_tree.yml",          "data/skill_tree.yml"),
-            ("skilltreeview.lub",       "data/skilltreeview.lub"),
-            ("skillneme.csv",           "data/skillneme.csv"),
-            ("skillbuff.lua",           "data/skillbuff.lua"),
-            ("all_skill_entries.py",    "data/all_skill_entries.py"),
-            ("job_dict.py",             "data/job_dict.py"),
-            ("EnchantName.lua",         "data/EnchantName.lua"),
-            ("lapine_random_options.json", "data/lapine_random_options.json"),
-
-        ]
-
-        # 未啟用時不把 KRO 檔案放進更新清單，因此 UI 不顯示，也不會檢查。
-        if self.should_load_kro_equipment_data():
-            items.extend([
-                ("KRO_itemInfo_true.lua", "data/KRO_itemInfo_true.lua"),
-                ("KRO_equipmentproperties.lua", "data/KRO_equipmentproperties.lua"),
-            ])
+        items = build_data_update_items(self.should_load_kro_equipment_data())
 
         # 建一次 service 重用：放成 self 屬性，避免被 GC
         if not hasattr(self, "_recompile_service"):
@@ -11745,6 +11779,11 @@ class ItemSearchApp(QWidget):
         def on_finished(files_to_delete):
             progress.close()
             has_program_update = bool(program_update_info.get("available"))
+            update_mode = self.get_update_mode()
+            dialog_files = apply_data_update_selection_policy(
+                files_to_delete,
+                update_mode,
+            )
 
             if not files_to_delete and not has_program_update:
                 cmp_result = program_update_info.get("cmp_result")
@@ -11765,10 +11804,11 @@ class ItemSearchApp(QWidget):
                 return
 
             dialog = FileSelectionDialog(
-                files_to_delete,
+                dialog_files,
                 data_folder,
                 self,
                 program_update_info=program_update_info,
+                update_mode=update_mode,
             )
             if dialog.exec() != QDialog.Accepted:
                 return
@@ -18374,16 +18414,46 @@ class UpdateNotesPageCheckWorker(QThread):
 
 
 class UpdateNotesVersionWorker(QThread):
-    """背景檢查正式 GitHub Release；失敗時不影響公告顯示。"""
+    """背景檢查主程式版本，並用刪除資料畫面的規則掃描資料檔。"""
     newer_version = Signal(str)
 
+    def __init__(self, data_folder, data_items, parent=None):
+        super().__init__(parent)
+        self.data_folder = data_folder
+        self.data_items = list(data_items)
+
     def run(self):
+        notices = []
+
         try:
             remote_version = read_remote_version_github(timeout=6)
             if remote_version and compare_versions(remote_version, Version) > 0:
-                self.newer_version.emit("有新版本主程式，請檢查更新。")
+                notices.append(
+                    f"有新版本主程式：{Version} → {remote_version}，請檢查更新。"
+                )
         except Exception as exc:
-            print(f"[更新公告] 版本檢查略過：{exc}")
+            print(f"[更新公告] 主程式版本檢查略過：{exc}")
+
+        try:
+            checked_files = find_outdated_data_files(
+                data_folder=self.data_folder,
+                items=self.data_items,
+                owner=GITHUB_OWNER,
+                repo=GITHUB_REPO,
+                branch="main",
+            )
+            outdated_count = sum(
+                1 for _filename, is_outdated in checked_files if is_outdated
+            )
+            if outdated_count:
+                notices.append(
+                    f"有 {outdated_count} 個過時的資料檔，請檢查資料更新。"
+                )
+        except Exception as exc:
+            print(f"[更新公告] 資料檔新舊檢查略過：{exc}")
+
+        if notices:
+            self.newer_version.emit("\n".join(notices))
 
 
 class UpdateNotesVersionLabel(QLabel):
@@ -18604,13 +18674,22 @@ def prepare_update_notes_dialog(parent, url, on_finished):
     layout.addLayout(bottom)
     dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
 
-    # 公告已成功載入、且視窗實際顯示後，才在背景檢查 GitHub Release。
-    # 沒有新版本或查詢失敗時，底部提示維持隱藏。
+    # 公告已成功載入、且視窗實際顯示後，才在背景分別檢查主程式與資料版本。
+    # 兩項互不影響；都沒有新版本或查詢失敗時，底部提示維持隱藏。
     def start_version_check():
         if not dialog.isVisible():
             return
         # QApplication 作為執行緒 parent，公告提前關閉亦不會銷毀執行中的 QThread。
-        version_worker = UpdateNotesVersionWorker(QApplication.instance())
+        include_kro = bool(
+            parent is not None
+            and hasattr(parent, "should_load_kro_equipment_data")
+            and parent.should_load_kro_equipment_data()
+        )
+        version_worker = UpdateNotesVersionWorker(
+            os.path.join(os.getcwd(), "data"),
+            build_data_update_items(include_kro),
+            QApplication.instance(),
+        )
         version_worker.newer_version.connect(update_notice.show_notice)
         version_worker.finished.connect(version_worker.deleteLater)
         dialog._version_worker = version_worker

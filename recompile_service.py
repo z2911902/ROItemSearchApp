@@ -89,10 +89,10 @@ class RecompileWorker(QObject):
         return datetime.fromtimestamp(ts, tz=timezone.utc)
 
     def _should_check_by_remote_newer(self, local_dt, remote_dt):
-        if remote_dt is None:
+        # 自動勾選代表「本機已有舊檔，可先刪除再由程式重建／下載」。
+        # 本機不存在的檔案無法執行刪除，因此不可自動勾選。
+        if local_dt is None or remote_dt is None:
             return False
-        if local_dt is None:
-            return True
         return remote_dt > local_dt
 
     def _build_files_to_delete(self):
@@ -108,9 +108,10 @@ class RecompileWorker(QObject):
             local_path = os.path.join(self.data_folder, filename)
             local_dt = self._local_file_mtime_dt(local_path)
 
-            # 本機沒有檔案時，原本邏輯本來就會勾選，直接略過 GitHub 查詢
+            # 缺少的檔案後續會由正常資料載入流程處理；刪除畫面只負責
+            # 本機已存在的舊檔，所以仍列出但不自動勾選。
             if local_dt is None:
-                return idx, (filename, True)
+                return idx, (filename, False)
 
             remote_dt = self._github_file_last_commit_dt(
                 self._get_session(),
@@ -139,6 +140,13 @@ class RecompileWorker(QObject):
                 self.progress.emit(done, total)
 
         return out
+
+
+def find_outdated_data_files(*, data_folder: str, items: list, owner: str,
+                             repo: str, branch: str = "main") -> list:
+    """使用「刪除資料」畫面完全相同的規則掃描過時或缺少的資料檔。"""
+    worker = RecompileWorker(data_folder, items, owner, repo, branch)
+    return worker._build_files_to_delete()
 
 
 class RecompileService(QObject):

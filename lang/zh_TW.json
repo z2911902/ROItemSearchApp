@@ -211,6 +211,7 @@
   "message.rrf_json_path_missing": "沒有收到 rrf_to_App.py 的 JSON 輸出路徑",
   "message.json_file_not_found": "找不到 JSON 檔案：{path}",
   "message.update_file_selection_tip": "有勾選代表本機資料過期，若有特殊需求再手動勾選。",
+  "message.local_mode_update_selection_tip": "本機來源模式會直接勾選所有可由本機重建的資料，不判斷是否過時；其他檔案維持未勾選。",
   "label.current_version": "目前版本",
   "label.latest_version": "最新版本",
   "message.program_update_available": "偵測到主程式新版本：{local_ver} → {remote_ver}",
