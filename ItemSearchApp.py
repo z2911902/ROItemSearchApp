@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.62-261127"
+Version = "v0.9.63-261129"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -2711,6 +2711,45 @@ class FunctionSyntaxTextEdit(QTextEdit):
         cursor.insertText(insert_text)
         self.setTextCursor(cursor)
 
+    def _select_next_function_argument(self):
+        """After committing a map value, select the following argument."""
+        context = self._current_function_context()
+        if not context:
+            return
+
+        cursor = self.textCursor()
+        block = cursor.block()
+        block_text = block.text()
+        candidates = list(re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", block_text))
+        match = next(
+            (m for m in reversed(candidates) if m.group(1) == context["func_name"]
+             and m.end() - 1 < cursor.positionInBlock()),
+            None,
+        )
+        if match is None:
+            return
+
+        ranges = self._split_top_level_arg_ranges(
+            block_text, match.end(), self._matching_close_paren(block_text, match.end() - 1) or len(block_text)
+        )
+        next_index = context["arg_index"] + 1
+        if next_index >= len(ranges):
+            return
+
+        start, end = ranges[next_index]
+        while start < end and block_text[start].isspace():
+            start += 1
+        while end > start and block_text[end - 1].isspace():
+            end -= 1
+        if start >= end:
+            return
+
+        next_cursor = QTextCursor(self.document())
+        next_cursor.setPosition(block.position() + start)
+        next_cursor.setPosition(block.position() + end, QTextCursor.KeepAnchor)
+        self.setTextCursor(next_cursor)
+        QTimer.singleShot(0, self._show_param_completion_if_available)
+
     # ---------- parameter context ----------
     def _lookup_map(self, map_name: str):
         """依名稱取得 map；優先使用主程式傳入的 registry，再退回 globals。"""
@@ -2886,7 +2925,10 @@ class FunctionSyntaxTextEdit(QTextEdit):
         map_name = arg.get("map")
         items, search_text_map = self._map_items_with_search(map_name)
         if not items:
-            return False
+            # We are already inside a known function argument. Keep function
+            # name completion from treating the argument text as a new call.
+            self._hide_completion_popup()
+            return True
 
         cursor = self.textCursor()
         prefix = self.text_under_cursor().strip()
@@ -2900,7 +2942,7 @@ class FunctionSyntaxTextEdit(QTextEdit):
         filtered_items = self._filter_completion_items(items, prefix, search_text_map)
         if not filtered_items:
             self._hide_completion_popup()
-            return False
+            return True
 
         self._set_completer(filtered_items, "param", prefix)
         return True
@@ -3573,6 +3615,7 @@ class FunctionSyntaxTextEdit(QTextEdit):
             insert_text = completion.split(self.PARAM_DESC_SEP, 1)[0].strip()
             self._replace_current_token(insert_text)
             self._hide_completion_popup()
+            self._select_next_function_argument()
             return
 
         if self._completion_kind == "condition_value":
@@ -3647,6 +3690,29 @@ class FunctionSyntaxTextEdit(QTextEdit):
             func_name = syntax.split("(", 1)[0]
         else:
             syntax = self._function_templates[func_name]["syntax"]
+
+        # If completion is chosen while editing the name of an existing call,
+        # replace only that identifier. Inserting the full template here would
+        # leave the suffix of the typed name and its existing arguments behind
+        # (for example: AddAttrTolerace(...)erace(...)).
+        cursor = self.textCursor()
+        block = cursor.block()
+        block_text = block.text()
+        pos_in_block = cursor.positionInBlock()
+        for name_match in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", block_text):
+            if not (name_match.start() <= pos_in_block <= name_match.end()):
+                continue
+            if re.match(r"\s*\(", block_text[name_match.end():]):
+                replace_cursor = QTextCursor(self.document())
+                name_start = block.position() + name_match.start()
+                name_end = block.position() + name_match.end()
+                replace_cursor.setPosition(name_start)
+                replace_cursor.setPosition(name_end, QTextCursor.KeepAnchor)
+                replace_cursor.insertText(func_name)
+                replace_cursor.setPosition(name_start + len(func_name))
+                self.setTextCursor(replace_cursor)
+                self._hide_completion_popup()
+                return
 
         prefix = self.text_under_cursor()
         cursor = self.textCursor()
@@ -7000,7 +7066,9 @@ class ComboPopupWidthFilter(QObject):
 
     def eventFilter(self, watched, event):
         if watched is self.popup and event.type() == QEvent.Show:
-            QTimer.singleShot(0, self._resize_popup)
+            # Resize during Show: deferring this to the next event-loop turn
+            # makes Qt briefly display the unbounded popup first.
+            self._resize_popup()
         return False
 
     def _resize_popup(self):
@@ -7021,14 +7089,26 @@ class ComboPopupWidthFilter(QObject):
             if available is None:
                 return
             desired = min(desired, max(combo.width(), available.width() - 24))
-            if popup.width() >= desired:
-                return
             pos = popup.pos()
             x = min(pos.x(), available.right() - desired + 1)
             x = max(available.left(), x)
-            popup.setGeometry(x, pos.y(), desired, popup.height())
+            # QComboBox sizes its popup against the monitor's available area,
+            # which can be much taller than the app window. Constrain it to
+            # the owning window so long item lists scroll inside that window.
+            owner_rect = combo.window().frameGeometry().intersected(available)
+            if owner_rect.isEmpty():
+                owner_rect = available
+            window_margin = 12
+            max_height = max(80, owner_rect.height() - window_margin * 2)
+            height = min(popup.height(), max_height)
+            top = owner_rect.top() + window_margin
+            bottom = owner_rect.bottom() - window_margin
+            y = min(max(pos.y(), top), bottom - height + 1)
+            if popup.width() < desired or popup.height() > max_height or popup.x() != x or popup.y() != y:
+                popup.setGeometry(x, y, desired, height)
             # QListView should use the enlarged popup width for item painting.
-            combo.view().setMinimumWidth(desired - 4)
+            if combo.view().minimumWidth() < desired - 4:
+                combo.view().setMinimumWidth(desired - 4)
         except RuntimeError:
             pass  # The combo may have been deleted during page switching.
 

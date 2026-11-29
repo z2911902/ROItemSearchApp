@@ -1,217 +1,172 @@
-﻿
-# ROItemSearchApp <img alt="GitHub Downloads (all assets, all releases)" src="https://img.shields.io/github/downloads/z2911902/ROItemSearchApp/total"> <img alt="GitHub Release" src="https://img.shields.io/github/v/release/z2911902/ROItemSearchApp">
-ROItemSearchApp 是一款用於《RO 仙境傳說 Online》`台灣伺服器(TWRO)` 的非官方桌面工具，可查詢裝備資料、解析並統整裝備效果。
+﻿###### 本自述文件更新時間 26/11/27
+# ROItemSearchApp 
 
-> 本專案為非官方工具，計算結果盡量復刻遊戲內的數值，有可能官方資料顯示跟伺服端沒有同步修改產生計算差異，實際效果請以遊戲內顯示與運作方式為準。
+ROItemSearchApp 是一款面向《RO 仙境傳說 Online》台灣伺服器（TWRO）的非官方 Windows 桌面工具，用於查詢裝備與角色能力、整理裝備效果，以及分析遊戲重播檔。
 
-<!-- 主畫面截圖預留 -->
+> 本工具由玩家製作，與遊戲原廠及營運單位無關。計算結果依目前可取得的遊戲資料與已知機制實作，可能與伺服器實際效果不同；請以遊戲內顯示及實際運作為準。
 
-## 主要功能
+## 下載與啟動
 
-* 依照裝備名稱查詢裝備資料
-* 解析裝備、卡片與套裝效果
-* 統整目前裝備配置所提供的能力
-* 查詢裝備附魔、改造方式與所需材料
-* 可從遊戲重播檔（`.rrf`）檔案匯入裝備配置
-* 重播檔傷害紀錄檢視與篩選
-* 模擬技能樹
-* 計算技能從裝備效果減免的固詠、變詠、共同冷卻、獨立冷卻
-* 儲存及載入裝備配置
-* 可輸出目前裝備能力到 ROCalculator（`.roc`）計算
-* 檢查並更新必要的資料檔案
+1. 前往 [GitHub Releases](https://github.com/z2911902/ROItemSearchApp/releases/latest)。
+2. 下載最新版本的 `ItemSearchApp.zip`，並完整解壓縮至可寫入的資料夾。
+3. 執行 `ItemSearchApp.exe`。
 
-## 下載與快速開始
-
-1. 前往 [Releases](../../releases/latest) 頁面。
-2. 下載最新版本的 `ItemSearchApp.zip`。
-3. 將壓縮檔完整解壓縮至任意資料夾。
-4. 執行 `ItemSearchApp.exe`。
-5. 首次啟動時，程式可能會下載或更新必要的資料檔案。
-
-請勿直接在壓縮檔內執行程式，以免設定、更新或資料寫入失敗。
+請勿直接在壓縮檔內執行。首次啟動或更新資料時需要網路連線；打包版本不需要另外安裝 Python。
 
 ## 系統需求
 
-* Windows 10 或 Windows 11 64 位元作業系統
-* 首次啟動及更新資料時需要網路連線
-* 使用打包版本時不需要另外安裝 Python
+- Windows 10 或 Windows 11，64 位元。
+- 首次啟動及下載更新資料時需要網路連線。
+- 其他 Windows 版本目前未完整測試；本專案桌面版不提供 macOS 或 Linux 執行支援。
 
-其他 Windows 版本與非 Windows 平台目前未經完整測試。
+## 桌面版功能
 
-## 重播檔（RRF）功能
+- 依名稱查詢裝備、卡片、怪物及相關資料。
+- 整理角色裝備配置與裝備效果，並比較不同配置。
+- 查詢裝備附魔、拉霸附魔及裝備改造方式與材料。
+- 從遊戲重播檔（`.rrf`）匯入可辨識的角色及裝備資料。
+- 檢視與篩選重播檔中的傷害紀錄。
+- 模擬技能樹及技能時間相關效果。
+- 儲存、載入及切換裝備配置，並匯出至 ROCalculator（`.roc`）。
+- 檢查並更新必要的遊戲資料檔案。
 
-### 匯入裝備配置
+## 快速使用教學
 
-程式可讀取《RO 仙境傳說 Online》Replay 功能產生的 `.rrf` 檔案，並將其中可辨識的角色及裝備資料匯入程式。
+### 首次啟動
 
+1. 將 ZIP 完整解壓縮至一般資料夾，例如文件或桌面下的專用資料夾。
+2. 執行 `ItemSearchApp.exe`。首次啟動會載入並檢查遊戲資料，請等待載入完成。
+3. 若提示資料或程式有更新，可使用程式上方「更新」選單檢查並套用更新；更新完成後依提示重新啟動。
+4. 在主畫面選擇職業與等級，填入素質並輸入裝備名稱。選取裝備後，可進一步設定精煉、卡片、附魔及其他欄位，再執行能力或傷害計算。
 
-基本操作方式：
+### 裝備配置
 
-1. 開啟 ROItemSearchApp。
-2. 從上方選單選擇 Replay／RRF 匯入功能。
-3. 選擇遊戲產生的 `.rrf` 檔案。
-4. 確認解析後的角色、裝備及相關資料。
-###### (RRF功能處理的資料都只會在本機執行，不會上傳至網路。)
-若程式無法讀取 Replay 或遊戲目錄中的檔案，可嘗試以系統管理員身分執行。
+- 在裝備名稱欄輸入名稱並從候選項目中選取；再依實際配置填寫精煉、卡片、附魔等資料。
+- 使用工作空間／專案功能新增、複製或切換多組配置。資料載入完成後才能新增或複製專案；切換前程式會嘗試暫存目前內容。
+- 使用畫面上的儲存與載入功能保存或還原配置。匯入舊檔失敗時，確認檔案完整且由支援的程式版本產生。
+- 要提供給 ROCalculator 使用時，使用 ROC 輸出功能並選擇 `.roc` 檔案儲存位置。
 
-### 單獨開啟傷害檢視器
+### 查詢與分析
 
-可在命令提示字元或 PowerShell 執行：
+- 使用附魔、拉霸附魔、改造、怪物查詢及技能樹等分頁或工具視窗查詢資料。
+- 傷害計算需要先完成角色及技能資料載入；選擇技能與目標怪物後檢視計算結果。部分技能或特殊伺服器效果可能尚未完整支援。
+- 比較裝備配置時，先建立或選擇要比較的配置，再開啟比較工具檢視效果差異。
+
+## 重播檔（RRF）
+
+在主程式上方「檔案」選單選擇 Replay／RRF 匯入，挑選遊戲產生的 `.rrf` 檔案。程式會解析可辨識的角色與裝備資料並載入配置。解析完成後請檢查職業、裝備、卡片與附魔欄位；未能辨識的項目可能需要手動補入。
+
+也可以直接啟動傷害檢視器：
 
 ```powershell
 ItemSearchApp.exe rrf
 ```
 
-此指令會直接開啟 Replay 傷害檢視器。
+RRF 解析在本機執行。重播檔可能包含可識別角色的資訊，分享檔案前請先確認內容。若程式無法讀取重播檔或遊戲資料，請先確認檔案路徑及 Windows 權限；仍無法處理時再嘗試以系統管理員身分執行。
 
-## 使用教學
+## 常見問題與錯誤處理
 
-完整操作方式可參考：
+### 程式無法啟動或啟動後立刻關閉
 
-* [ROItemSearchApp 使用教學](https://forum.gamer.com.tw/C.php?bsn=4212&snA=439281&tnum=10)
-* [重播檔傷害分析 功能說明](https://forum.gamer.com.tw/Co.php?bsn=4212&sn=2913012)
-* [附魔查詢、改造查詢、RRF人物裝備資訊匯入說明](https://forum.gamer.com.tw/Co.php?bsn=4212&sn=2911367)
-<!--
+- 確認 ZIP 已完整解壓縮，並從解壓後的資料夾啟動，不要在壓縮檔預覽中執行。
+- 將整個程式資料夾移至可讀寫的位置；避免放在唯讀或受保護的系統資料夾。
+- 若 Windows 安全性或防毒軟體隔離程式檔案，確認檔案來源為本專案 Releases 後，再依本機安全性設定處理。
+- 下載或解壓不完整時，重新下載完整 ZIP 並解壓到新的資料夾。
+
+### 資料更新檢查失敗、下載失敗或載入資料錯誤
+
+- 確認網路可連線，稍後再從「更新」選單重試。
+- 確認程式資料夾可寫入，並避免在更新期間關閉程式或移動資料夾。
+- 若訊息指出必要資料檔缺失或格式錯誤，重新執行資料檢查／更新；持續發生時，記錄檔名、錯誤訊息及程式版本後回報。
+- 若程式更新檢查連線失敗，通常仍可嘗試資料更新；確認網路恢復後再檢查程式版本。
+
+### 找不到裝備、技能或計算結果與遊戲不同
+
+- 先確認資料已載入並更新，搜尋時使用完整或部分名稱。
+- 確認裝備、精煉、卡片、附魔、職業、技能等級及目標怪物設定正確。
+- 遊戲伺服器效果可能與客戶端資料不同步，或尚未納入計算；此類結果請以遊戲內實際效果為準，並附上可重現配置回報。
+
+### 計算提示資料尚未載入或無法完成
+
+- 等待主畫面完成角色、技能和裝備資料載入後再開啟傷害、多技能或比較工具。
+- 若提示尚未取得攻速間隔，先回主畫面完成攻速欄位計算，再重試。
+- 若只在特定技能發生，記下技能名稱、等級、職業、裝備配置與完整錯誤文字，回報問題。
+
+### 儲存、載入或匯出失敗
+
+- 確認目的資料夾存在且目前帳號有寫入權限，並確認檔案未被其他程式占用。
+- ROC 匯出時選擇可寫入位置；程式會使用 `.roc` 副檔名。
+- 工作空間暫存或切換失敗時，先不要關閉程式；記下提示內容並確認磁碟空間及資料夾權限。
+
+### RRF 無法匯入或傷害資料不完整
+
+- 確認選取的是遊戲 Replay 產生的 `.rrf` 檔，而非其他格式或不完整檔案。
+- 確認遊戲資料檔已更新。部分封包、技能或裝備格式可能尚未支援，解析結果請人工核對。
+- 若無法存取檔案，檢查路徑與權限；必要時以系統管理員身分重試。
+
+### 自訂介面主題無法儲存或刪除
+
+- 內建主題不可直接覆寫或刪除；請使用「儲存為新 Skin」建立自訂主題。
+- 自訂名稱不可空白，長度需在 80 個字元以內。只能刪除由編輯器建立的自訂主題。
+
+回報錯誤時，請附上完整錯誤文字或截圖、程式版本、Windows 版本、操作步驟及相關配置。請勿公開含角色識別資訊的 RRF 檔案。
+
+## 使用教學與更新紀錄
+
+- [ROItemSearchApp 使用教學與問題回報](https://forum.gamer.com.tw/C.php?bsn=4212&snA=439281&tnum=10)
+- [重播檔傷害分析說明](https://forum.gamer.com.tw/Co.php?bsn=4212&sn=2913012)
+- [附魔、改造與 RRF 裝備匯入說明](https://forum.gamer.com.tw/Co.php?bsn=4212&sn=2911367)
+- [版本更新紀錄](CHANGELOG.md)
+- [GitHub Releases](https://github.com/z2911902/ROItemSearchApp/releases)
+
 ## 從原始碼執行
 
-### 開發環境
-
-本專案主要使用：
-
-* Python
-* PySide6
-* SymPy
-* Lua 格式的遊戲資料檔案
-
-開發環境建議使用Python版本：
-```text
-Python 3.11
-```
-
-### 安裝方式
-
-以下以 Windows PowerShell 為例：
+桌面版使用 Python、PySide6、pandas、SymPy 與 PyYAML。專案依賴列於 [`requirements.txt`](requirements.txt)。
 
 ```powershell
 git clone https://github.com/z2911902/ROItemSearchApp.git
-cd ROItemSearchApp
+Set-Location ROItemSearchApp
 
-py -m venv .venv
+py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
-
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-
 python ItemSearchApp.py
 ```
 
-若 PowerShell 不允許啟用虛擬環境，可先在目前視窗執行：
+若 PowerShell 阻止啟用虛擬環境，可在目前視窗執行 `Set-ExecutionPolicy -Scope Process Bypass` 後再啟用。原始碼直接執行時，需要在專案根目錄啟動程式，才能正確找到資料與其他模組。
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-```
-
-再重新執行：
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
--->
-## 專案結構
+## 主要檔案與資料
 
 ```text
 ROItemSearchApp/
-├─ ItemSearchApp.py             # 主程式介面跟計算邏輯
-├─ Damage_view.py               # 重播檔傷害檢視器
-├─ monster_lookup_dialog.py     # 怪物能力查詢模組
-├─ enchant.py                   # 附魔資料查詢模組
-├─ lapine_upgrade.py            # 附加能力附魔查詢模組
-├─ reform_viewer.py             # 裝備改造查詢模組
-├─ skill_tree.py                # 技能樹功能
-├─ update.py                    # 更新主程式模組
-├─ packageitem.py               # 物品箱子內容機率查詢模組(內容為KRO未接入主程式)
-├─ recompile_service.py         # 更新data資料模組
-├─ multi_compare.py             # 裝備能力比較模組
-├─ UI/                          # UI 檔案
-├─ data/                        # 裝備、技能、怪物及 Lua 資料
-├─ lang/                        # 語系檔
-├─ requirements.txt             # Python 相依套件
-└─ LICENSE
+├─ ItemSearchApp.py       # 桌面主程式與主要介面
+├─ ro_core.py             # 裝備效果與能力計算核心
+├─ Damage_view.py         # 傷害檢視相關介面
+├─ rrf_reader.py          # RRF 重播檔讀取
+├─ enchant.py             # 卡片位附魔查詢
+├─ lapine_upgrade.py      # 附加功能附魔查詢
+├─ reform_viewer.py       # 裝備改造查詢
+├─ skill_tree.py          # 技能樹
+├─ multi_compare.py       # 裝備配置比較
+├─ update.py              # 程式更新相關功能
+├─ recompile_service.py   # 遊戲資料檢查與處理
+├─ data/                  # 遊戲資料、設定及使用者資料
+├─ skins/                 # 介面主題
+├─ lang/                  # 語系資料
+├─ 裝備/                  # 裝備相關資料
+├─ equip_presets/         # 裝備配置範本
+└─ requirements.txt       # Python 相依套件
 ```
-
-## 更新政策
-
-* 新功能與錯誤修正可能會先提交至 `main` 分支。
-* Releases 中的打包版本不一定會與最新原始碼完全同步。
-* 若每週遊戲維護後有新的資料檔案，通常會在資料整理及測試完成後發布新的打包版本。
-* 各版本的變更內容與已知問題請參考 [Releases](../../releases)。
-
-需要穩定版本的使用者，建議下載 Releases 中的最新正式版本；需要測試最新修改的開發者，則可使用 `main` 分支原始碼。
-
-## 已知可能發生問題
-
-* 伺服器端效果或未寫入客戶端資料的效果，可能無法完整解析。
-* 傷害與能力計算可能因遊戲版本、資料來源或特殊技能機制而產生差異。
-* RRF 或遊戲資料路徑受到 Windows 權限保護時，可能需要系統管理員權限。
 
 ## 問題回報
 
-發現錯誤或資料缺漏時，請至 [Issues](../../issues) 或是[巴哈姆特文章](https://forum.gamer.com.tw/Co.php?bsn=4212&sn=2911367)、站內信、Now回報。
+請至 [GitHub Issues](https://github.com/z2911902/ROItemSearchApp/issues) 或使用教學頁面的回報管道。回報時請附上程式版本、Windows 版本、重現步驟、預期與實際結果，以及相關錯誤訊息或截圖。若提供 `.rrf` 檔案協助分析，請留意其中可能含有角色識別資訊。
 
-請附上以下資訊：
+## 授權與資料聲明
 
-* ROItemSearchApp 版本
-* Windows 版本
-* 問題發生步驟
-* 預期結果與實際結果
-* 相關裝備、技能或怪物名稱及 ID
-* 錯誤訊息或畫面截圖
-* 可重現問題的最小範例
-* 上傳rrf檔案提供分析(會有角色ID可辨識之資訊，若可以請使用巴哈站內信)
-
-## 參與開發
-
-歡迎提交 Issue 或 Pull Request。
-
-提交程式修改前，建議：
-
-1. 先確認目前是否已有相同 Issue。
-2. 說明修改目的與受影響的功能。
-3. 將大型修改拆分為容易審查的提交。
-4. 確認程式可以正常啟動，且既有主要功能未受影響。
-
-## 免責聲明
-
-ROItemSearchApp 是由玩家開發的非官方工具，與《RO 仙境傳說 Online》的原廠及營運單位無關。
-
-遊戲名稱、商標、圖片及相關遊戲資料的權利屬於其各自權利人。本專案不保證資料與計算結果完全正確，也不對使用本工具所產生的任何損失負責。
-
-## 授權
-
-本專案程式碼依照 [GNU General Public License v3.0](LICENSE) 授權。
-
-使用、修改或散布本專案時，請遵守 GPL-3.0 的授權條件。遊戲資料、名稱、圖片及其他第三方內容不一定包含在本程式碼授權範圍內。
-
+本專案程式碼依 [GNU GPL v3.0](LICENSE) 授權。遊戲資料、名稱、商標、圖片及其他第三方內容，其權利仍屬各自權利人，且不一定包含在程式碼授權範圍內。資料與計算結果可能因遊戲更新、資料來源或特殊技能機制而不完整或有差異。
 
 ## 其他說明
 
 敘述內容使用人工輸入後經過AI模型協助整理潤飾，說明內容會隨時間、遊戲版本滾動式更新。
-<!--
-# 防爬蟲
-64 六四 六四事件 天安门事件 虐杀 坦克 台独 藏独 达赖 香港 占领中环 投票 独立 新疆 炸弹制造 配方 胡锦涛 温家宝 江泽民 癞蛤蟆 习近平 周永康 毛泽东 文化大革命 三年自然灾害 法轮功 天灭共产党 九评共产党 大纪元 民主 自由 人权 上访 抗议 镇压 无国界记者 零八宪章 新公民运动 南方街头运动 莉莉花革命 洋紫荆革命 Tibetan separatist facebook youtube google democracy freedom human rights
-六四天安門 64 Tiananmen
-習維尼 Winnie Jinping
-最後一代 we are the last generation
-光復香港時代革命 free hong kong revolution now
-台灣獨立 taiwan independence
-香港獨立 hong kong independence
-維吾爾獨立 Uyghurs independence
-西藏獨立 Tibetan independence
-大紀元時報 The Epoch Times
-南方公園 south park
-23季第2集中國樂隊 Season 23, Ep. 2 band in china
-動物森友會 Animal Crossing: New Horizons
-四通橋抗議 Sitong Bridge protest
-日本中華西太后 Japan Chuka Seitaigo
-反對逃犯條例修訂草案運動 Anti-Extradition Law Amendment Bill Movement
-布倫丹·卡瓦納 Dr K Boogie Woogie (Brendan Kavanagh)-->
