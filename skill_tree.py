@@ -1,4 +1,5 @@
 import sys
+import re
 import pandas as pd
 import yaml
 from collections import defaultdict
@@ -12,22 +13,17 @@ from ro_core import (
 )
 
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout,
-    QComboBox, QLabel, QScrollArea, QGridLayout,
-    QPushButton, QHBoxLayout, QMessageBox, QFrame
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QComboBox, QLabel,
+    QScrollArea, QGridLayout, QPushButton, QHBoxLayout, QMessageBox, QFrame,
+    QToolTip, QSpacerItem, QSizePolicy,
 )
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QToolTip
-from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QSpacerItem, QSizePolicy
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import Qt, QPoint, QEvent
 
 # =========================================================
 # 設定路徑
 # =========================================================
 SKILL_CSV_PATH = r"data\skillneme.csv"
 SKILL_TREE_YML_PATH = r"data\skill_tree.yml"
-import re
 
 TREEVIEW_LUB_PATH = r"data\skilltreeview.lub"
 
@@ -179,8 +175,6 @@ def compute_skill_depths(skill_map_job: dict) -> dict:
 # =========================================================
 # SkillNodeWidget：單一技能的小方塊
 # =========================================================
-from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel
-from PySide6.QtCore import Qt
 
 class SkillNodeWidget(QFrame):
     def __init__(self, code, get_level, max_level, inc_cb, dec_cb, parent=None):

@@ -2,8 +2,9 @@
 import os
 import re
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QListWidget, QTableWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QTabWidget, QLineEdit, QTableWidgetItem, QHeaderView
+    QApplication, QWidget, QListWidget, QListWidgetItem, QTableWidget,
+    QVBoxLayout, QHBoxLayout, QLabel, QTabWidget, QLineEdit,
+    QTableWidgetItem, QHeaderView,
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
@@ -220,8 +221,6 @@ def parse_reform_item_list(filename):
     print(f"✔ ReformItemList 解析完成，共 {len(result)} 組")
     return result
 
-import re
-
 def ro_color_to_html(s):
     """
     將 RO 顏色碼 ^RRGGBB內容^000000
@@ -241,14 +240,6 @@ def ro_color_to_html(s):
 # ============================================================
 # Reform UI
 # ============================================================
-from PySide6.QtWidgets import (
-    QWidget, QListWidget, QListWidgetItem, QTableWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QTabWidget, QLineEdit, QTableWidgetItem, QHeaderView
-)
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics
-
-
 class ReformUI(QWidget):
     def __init__(self, reform_data, item_data, itemdb, reform_item_list):
         super().__init__()

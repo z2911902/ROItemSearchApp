@@ -3,7 +3,25 @@ Version = "v0.9.63-261129"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
+import builtins
+import csv
+import hashlib
+import importlib.util
+import json
+import math
+import multiprocessing as mp
 import os
+import re
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from math import isfinite
+from pathlib import Path
+from typing import Any, List, Mapping, Sequence
 
 # Windows / Qt WebEngine GPU compatibility: set BEFORE importing PySide6 or
 # creating QApplication. Chromium shared-image/context-loss errors may otherwise
@@ -21,14 +39,86 @@ for _webengine_flag in _WEBENGINE_SAFE_FLAGS:
         _existing_webengine_flags = (_existing_webengine_flags + " " + _webengine_flag).strip()
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = _existing_webengine_flags
 
-import sys, builtins, time
-import multiprocessing as mp
-import os
-import json
-import hashlib
-from PySide6.QtCore import QThread, Signal, Qt, QMetaObject, QTimer
-from PySide6.QtGui import QPalette, QColor
-from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
+from PySide6 import QtGui
+from PySide6.QtCore import (
+    QByteArray,
+    QEasingCurve,
+    QElapsedTimer,
+    QEvent,
+    QMetaObject,
+    QMimeData,
+    QObject,
+    QPoint,
+    QPropertyAnimation,
+    QRectF,
+    QSize,
+    QThread,
+    QTimer,
+    QUrl,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QDesktopServices,
+    QDrag,
+    QFont,
+    QFontMetrics,
+    QFontMetricsF,
+    QIcon,
+    QIntValidator,
+    QKeySequence,
+    QPainter,
+    QPalette,
+    QPen,
+    QPixmap,
+    QShortcut,
+    QTextCursor,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractSpinBox,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QCompleter,
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMainWindow,
+    QMenu,
+    QMenuBar,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressDialog,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QSpinBox,
+    QSplitter,
+    QTabBar,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
 from ui_style import apply_common_widget_styles
 
 # Early launch acknowledgement: display a small Qt window BEFORE importing the
@@ -96,6 +186,12 @@ if __name__ == "__main__" and (len(sys.argv) <= 1 or sys.argv[1] != "rrf"):
     _EARLY_STARTUP_WINDOW.raise_()
     _EARLY_STARTUP_APP.processEvents()
 
+# Load the remaining dependencies after displaying the startup window.
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+from sympy import Symbol, symbols, sympify
+
 import enchant #載入附魔工具
 import lapine_upgrade #載入 LapineUpgradeBox 附魔工具
 import skill_tree #載入技能樹
@@ -108,11 +204,60 @@ from RRF_compile_damage_view_raw_v4 import MainUI#載入RRF傷害計算器 (使�
 from Damage_view import DamageCalculator
 #from ro_damage_visualizer import DamageVisualizer  # 中間分頁：本機 GRF 木樁 + RO 傷害數字 (試做品)
 from multi_compare import open_multi_compare_window
-from pathlib import Path
-from dotenv import load_dotenv
-from datetime import datetime, timezone
-import re
-import requests
+from recompile_service import RecompileService, find_outdated_data_files
+from ro_core import (
+    # === STAGE 17 DESKTOP CORE DAMAGE PRIMITIVES ===
+    stage17_calculate_target_defense_factors as _core_stage17_calculate_target_defense_factors,
+    stage17_calc_weapon_refine_atk as _core_stage17_calc_weapon_refine_atk,
+    stage17_calc_weapon_refine_matk as _core_stage17_calc_weapon_refine_matk,
+    stage17_get_damage_multiplier as _core_stage17_get_damage_multiplier,
+    stage17_get_size_penalty as _core_stage17_get_size_penalty,
+    stage17_replace_custom_calls as _core_stage17_replace_custom_calls,
+    stage17_replace_gusklv_calls as _core_stage17_replace_gusklv_calls,
+    # === STAGE 21.24 DESKTOP/WEB SHARED SKILL TIMING CORE ===
+    stage24_calculate_skill_timing_from_effects as _core_stage24_calculate_skill_timing_from_effects,
+    stage25_calculate_no_cast_from_effects as _core_stage25_calculate_no_cast_from_effects,
+    # === STAGE 20 DESKTOP SHARED STATUS CORE ===
+    stage20_calc_aspd as _core_stage20_calc_aspd,
+    stage20_calculate_hpsp_values as _core_stage20_calculate_hpsp_values,
+    CalculationContext,
+    ROItemCore,
+    calculate_stat_points,
+    raising_stats,
+    parse_lub_file as core_parse_lub_file,
+    resolve_name_conflicts,
+    parse_equipment_blocks as core_parse_equipment_blocks,
+    CoreDependencies,
+    CORE_LUA_DEPENDENCY_NAMES,
+    parse_lua_effects_with_variables as core_parse_lua_effects_with_variables,
+    EquipmentSlotInput,
+    EquipmentEffectRequest,
+    filter_effects as core_filter_effects,
+    normalize_effect_key as core_normalize_effect_key,
+    try_extract_effect as core_try_extract_effect,
+    extract_combi_ids as core_extract_combi_ids,
+    extract_combo_items as core_extract_combo_items,
+    format_effect_dict as core_format_effect_dict,
+    EquipmentCalculationData,
+    calculate_equipment_effects as core_calculate_equipment_effects,
+    precompute_base_equipment_stats as core_precompute_base_equipment_stats,
+    calculate_armor_refine_bonus as core_calculate_armor_refine_bonus,
+    get_total_tstat_points as core_get_total_tstat_points,
+    calculate_tstat_total_used as core_calculate_tstat_total_used,
+    calculate_stat_breakdown as core_calculate_stat_breakdown,
+    STAGE21_BLOCK_LEFT_WEAPON_TYPES,
+    Stage17DamageRequest as CoreStage17DamageRequest,
+    calculate_stage17_damage_request as core_calculate_stage17_damage_request,
+    build_damage_effect_profile as core_build_damage_effect_profile,
+    calculate_character_defense_profile as core_calculate_character_defense_profile,
+    stage17_compare_damage_parity as core_stage17_compare_damage_parity,
+    # === CORE DEDUP PHASE 8: CHARACTER BUILD ADAPTER ===
+    CharacterBuild as CoreCharacterBuild,
+    # === CORE DEDUP PHASE 12+13+14: BUILD CALCULATOR DESKTOP ADAPTER ===
+    ArmorRefineSlotInput as CoreArmorRefineSlotInput,
+    CoreRuntimeBundle,
+    calculate_armor_set_refine_bonus as core_calculate_armor_set_refine_bonus,
+)
 
 #介面縮放倍率設定 0.5~3倍
 DEFAULT_UI_SCALE_FACTOR = 1.0
@@ -735,10 +880,6 @@ class GoogleTranslateWorker(QThread):
             self.error_signal.emit(self.item_id, str(exc))
 
 
-from PySide6.QtWidgets import QProgressDialog, QMessageBox, QDialog
-from recompile_service import RecompileService, find_outdated_data_files
-
-
 class LoadingDialog(QDialog):
     def __init__(self):
         super().__init__()
@@ -772,9 +913,6 @@ class LoadingDialog(QDialog):
         self.label.setText(msg)
 
 
-import os
-import subprocess
-
 def compile_ui_files(ui_dir="UI"):
     """
     將 ui_dir 資料夾下的所有 .ui 檔案轉換成 .py
@@ -795,38 +933,8 @@ def compile_ui_files(ui_dir="UI"):
 # === 主程式執行前，先自動轉換 UI ===
 #compile_ui_files() #應該是不會再用這個了 先註解掉
 
-import importlib.util
-import sys
-import re
-import subprocess
-import os
-import json
-import math
-from collections import defaultdict
 
-# === STAGE 17 DESKTOP CORE DAMAGE PRIMITIVES ===
-from ro_core import (
-    stage17_calculate_target_defense_factors as _core_stage17_calculate_target_defense_factors,
-    stage17_calc_weapon_refine_atk as _core_stage17_calc_weapon_refine_atk,
-    stage17_calc_weapon_refine_matk as _core_stage17_calc_weapon_refine_matk,
-    stage17_get_damage_multiplier as _core_stage17_get_damage_multiplier,
-    stage17_get_size_penalty as _core_stage17_get_size_penalty,
-    stage17_replace_custom_calls as _core_stage17_replace_custom_calls,
-    stage17_replace_gusklv_calls as _core_stage17_replace_gusklv_calls,
-)
-# === STAGE 21.24 DESKTOP/WEB SHARED SKILL TIMING CORE ===
-from ro_core import (
-    stage24_calculate_skill_timing_from_effects as _core_stage24_calculate_skill_timing_from_effects,
-    stage25_calculate_no_cast_from_effects as _core_stage25_calculate_no_cast_from_effects,
-)
-
-import pandas as pd
-from PySide6.QtCore import Qt, QThread, Signal, QTimer, QPoint, QEvent, QObject, QPropertyAnimation, QEasingCurve, QUrl
-from PySide6.QtGui import QFont ,QAction,QIntValidator,QPalette, QColor, QTextCursor, QDesktopServices, QPainter, QPen
-from sympy import sympify, symbols, Symbol
 # Next UI v3: self-contained scalable vector icons (no external asset folder).
-from PySide6.QtCore import QByteArray, QSize
-from PySide6.QtGui import QIcon, QPixmap
 try:
     from PySide6.QtSvg import QSvgRenderer
 except ImportError:
@@ -864,55 +972,6 @@ def _next_vector_icon(key, color="#718096", size=22):
     painter.end()
     return QIcon(pixmap)
 
-from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QLineEdit, QLabel,QGroupBox, QToolButton,QSizePolicy,
-    QComboBox, QTextEdit, QMessageBox, QHBoxLayout, QScrollArea, QCheckBox, QMenuBar, QFileDialog,
-    QPushButton, QTabWidget, QFormLayout, QSpinBox  ,QDoubleSpinBox  ,QFrame , QGridLayout,QDialog, QListWidget, QButtonGroup,QSlider,
-    QCompleter, QTableWidget, QTableWidgetItem, QSplitter, QTabBar, QMenu, QColorDialog,
-)
-
-from decimal import Decimal, ROUND_HALF_UP
-# === STAGE 20 DESKTOP SHARED STATUS CORE ===
-from ro_core import (
-    stage20_calc_aspd as _core_stage20_calc_aspd,
-    stage20_calculate_hpsp_values as _core_stage20_calculate_hpsp_values,
-)
-from ro_core import (
-    CalculationContext,
-    ROItemCore,
-    calculate_stat_points,
-    raising_stats,
-    parse_lub_file as core_parse_lub_file,
-    resolve_name_conflicts,
-    parse_equipment_blocks as core_parse_equipment_blocks,
-    CoreDependencies,
-    CORE_LUA_DEPENDENCY_NAMES,
-    parse_lua_effects_with_variables as core_parse_lua_effects_with_variables,
-    EquipmentSlotInput,
-    EquipmentEffectRequest,
-    filter_effects as core_filter_effects,
-    normalize_effect_key as core_normalize_effect_key,
-    try_extract_effect as core_try_extract_effect,
-    extract_combi_ids as core_extract_combi_ids,
-    extract_combo_items as core_extract_combo_items,
-    format_effect_dict as core_format_effect_dict,
-    EquipmentCalculationData,
-    calculate_equipment_effects as core_calculate_equipment_effects,
-    precompute_base_equipment_stats as core_precompute_base_equipment_stats,
-    calculate_armor_refine_bonus as core_calculate_armor_refine_bonus,
-    get_total_tstat_points as core_get_total_tstat_points,
-    calculate_tstat_total_used as core_calculate_tstat_total_used,
-    calculate_stat_breakdown as core_calculate_stat_breakdown,
-    STAGE21_BLOCK_LEFT_WEAPON_TYPES,
-    Stage17DamageRequest as CoreStage17DamageRequest,
-    calculate_stage17_damage_request as core_calculate_stage17_damage_request,
-    build_damage_effect_profile as core_build_damage_effect_profile,
-    calculate_character_defense_profile as core_calculate_character_defense_profile,
-
-    stage17_compare_damage_parity as core_stage17_compare_damage_parity,
-
-)
-
 
 # ========= Embedded multi-skill extension: standalone window, one Python file =========
 # This block replaces ro_skill_catalog.py, ro_skill_rotation.py and ro_skill_rotation_ui.py.
@@ -923,8 +982,6 @@ Uses the same job selectskill / skill Code prefix rule as the original
 ItemSearchApp skill selector. No Qt, pandas, or network dependencies.
 """
 
-import math
-from typing import Any, Mapping
 
 
 def _text(value: Any) -> str:
@@ -1014,9 +1071,6 @@ This is a deterministic simulator, not an optimizer or a claim about server tick
 damage travel times, cast interruptions, or skill-specific hidden restrictions.
 """
 
-from dataclasses import dataclass
-from math import isfinite
-from typing import List, Sequence
 
 MAX_EVENTS = 20000
 
@@ -1375,14 +1429,6 @@ ItemSearchApp. Cards only expose a per-skill ELEMENT override; they do not
 recreate manual cast/cooldown/ASPD configuration.
 """
 
-from PySide6.QtCore import Qt, QMimeData, QTimer, QEvent, QObject
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QDrag
-from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QFrame, QGridLayout,
-    QGroupBox, QHBoxLayout, QLabel, QScrollArea, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget, QPushButton,
-    QAbstractItemView, QHeaderView, QAbstractSpinBox, QSplitter, QCheckBox,
-)
 
 COLORS = [
     QColor('#3385D6'), QColor('#0FAE91'), QColor('#C28C30'),
@@ -1810,12 +1856,15 @@ class MultiSkillRotationWidget(QWidget):
         self.status = QLabel('新增技能後會自動重算。')
         self.status.setWordWrap(True)
         right_col.addWidget(self.status)
-        self.summary = QLabel('總傷害：—    平均 DPS：—    施放次數：—')
+        self.summary = QLabel('總傷害：—    DPS：—')
         font = self.summary.font()
         font.setBold(True)
+        font.setPointSize(max(15, font.pointSize() + 5))
         self.summary.setFont(font)
         self.summary.setWordWrap(True)
         right_col.addWidget(self.summary)
+        self.summary_detail = QLabel('主動：— 次    自詠：— 次    合計：— 次')
+        right_col.addWidget(self.summary_detail)
         self.results = QTableWidget(0, 8)
         self.results.setHorizontalHeaderLabels([
             '技能', '主動', '自詠', '合計次數', '單次傷害', '總傷害', '占比', '最低總傷害'])
@@ -2056,7 +2105,8 @@ class MultiSkillRotationWidget(QWidget):
             self.results.setRowCount(0)
             self.events.setRowCount(0)
             self.timeline.show_result(None)
-            self.summary.setText('總傷害：—    平均 DPS：—    施放次數：—')
+            self.summary.setText('總傷害：—    DPS：—')
+            self.summary_detail.setText('主動：— 次    自詠：— 次    合計：— 次')
         else:
             self.schedule_recalculation()
 
@@ -2120,7 +2170,8 @@ class MultiSkillRotationWidget(QWidget):
             self.results.setRowCount(0)
             self.events.setRowCount(0)
             self.timeline.show_result(None)
-            self.summary.setText('總傷害：—    平均 DPS：—    施放次數：—')
+            self.summary.setText('總傷害：—    DPS：—')
+            self.summary_detail.setText('主動：— 次    自詠：— 次    合計：— 次')
             self.status.setText(f'⚠ 無法完成自動計算：{exc}')
         finally:
             QApplication.restoreOverrideCursor()
@@ -2137,7 +2188,9 @@ class MultiSkillRotationWidget(QWidget):
         auto_count = len(result.events) - manual_count
         self.summary.setText(
             f'總傷害：{self._display_number(result.total_damage)}    '
-            f'DPS：{self._display_number(result.dps)}\n'
+            f'DPS：{self._display_number(result.dps)}'
+        )
+        self.summary_detail.setText(
             f'主動：{manual_count:,} 次    自詠：{auto_count:,} 次    合計：{len(result.events):,} 次'
         )
         self.results.setRowCount(len(result.by_skill) + 1)
@@ -2205,16 +2258,6 @@ class MultiSkillRotationWindow(QDialog):
 
 # ========= End of embedded multi-skill extension =========
 
-# === CORE DEDUP PHASE 8: CHARACTER BUILD ADAPTER ===
-from ro_core import CharacterBuild as CoreCharacterBuild
-
-# === CORE DEDUP PHASE 12+13+14: BUILD CALCULATOR DESKTOP ADAPTER ===
-from ro_core import (
-    ArmorRefineSlotInput as CoreArmorRefineSlotInput,
-    CoreRuntimeBundle as CoreRuntimeBundle,
-    calculate_armor_set_refine_bonus as core_calculate_armor_set_refine_bonus,
-)
-from datetime import datetime
 
 # === 條件輸入：上方條件產生器與下方 FunctionSyntaxTextEdit 共用 ===
 # syntax 保持 Lua/RO 資料原始格式，parser 端已有 if / elseif / else / end 支援。
@@ -4407,9 +4450,6 @@ SkillOption_mapping = {#主程式Subweapon to ROCalculator 轉換
     "WeaponMasteryATK": "WeaponMasteryATKInput",
 }
 
-from PySide6.QtCore import Qt, QElapsedTimer, QTimer, QRectF
-from PySide6.QtWidgets import QWidget
-from PySide6 import QtGui
 
 class CastBarWidget(QWidget):
     """動態四軌技能週期；零耗時項目不顯示，繪製長條模式專用。"""
@@ -4895,7 +4935,6 @@ def load_skill_map(filepath=None):
 
 load_skill_map() #讀取SKILL列表
 
-import re
 
 def update_skill_delay_labels(#技能延遲標籤更新
     skill_name: str,
@@ -4974,8 +5013,6 @@ def update_skill_delay_labels(#技能延遲標籤更新
     return max(0.0, float(runtime["global_post_raw_ms"])) / 1000.0
 
 #動態下拉式選單
-import re
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QPushButton, QComboBox
 
 class MultiComboField(QWidget):
     def __init__(self, options, parent=None):
@@ -5052,7 +5089,6 @@ class MultiComboField(QWidget):
                 uniq.append(v)
         return uniq
 
-import requests
 
 UPDATER_EXE = "update.exe"
 TARGET_EXE = "ItemSearchApp.exe"
@@ -5182,13 +5218,6 @@ def compare_versions(a: str, b: str) -> int:
     return (da > db) - (da < db)
 
 
-import sys
-import csv
-from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QLabel, QComboBox,
-    QFormLayout, QLineEdit, QPushButton, QMessageBox, QHBoxLayout
-)
-from PySide6.QtCore import Qt
 skill_editor = None
 class CSVEditor(QMainWindow):
     def center_to_parent(self):
@@ -5596,7 +5625,6 @@ class CSVEditor(QMainWindow):
                 widget = self.field_edits[header]
 
                 # 只讀跳過
-                from PySide6.QtWidgets import QLineEdit, QComboBox
                 if isinstance(widget, QLineEdit) and widget.isReadOnly():
                     continue
 
@@ -6038,9 +6066,6 @@ def load_skill_delay_lua(filename) -> str:
         print("讀取 skilldelaylist.lua 失敗:", e)
         return ""
 
-
-import json, os
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QPushButton
 
 class PreferencesDialog(QDialog):
     def __init__(
@@ -6870,7 +6895,6 @@ class MovableWorkspaceTabBar(QTabBar):
         if self.count() == 0 or self.width() < 50:
             return
 
-        from PySide6.QtGui import QFontMetricsF
 
         # 預留外框與原生捲動按鈕的安全空間。先縮小整列字級；只有分頁
         # 數量真的過多、縮到原本下限仍放不下時，才使用尾端省略與捲動。
@@ -7054,7 +7078,6 @@ class MovableWorkspaceTabWidget(QTabWidget):
 
 
 # V19: only the popup is widened; the form's QComboBox geometry remains unchanged.
-from PySide6.QtCore import QObject
 
 class ComboPopupWidthFilter(QObject):
     """Fit a QComboBox popup to its item text without changing the parent layout."""
@@ -16855,7 +16878,6 @@ class ItemSearchApp(QWidget):
         self.setup_menu()
         self._create_next_quick_toolbar()
         # 視窗層快捷鍵：操作與上方復原／重做按鈕相同。
-        from PySide6.QtGui import QShortcut, QKeySequence
         self._workspace_shortcuts = []
         for sequence, callback in (("Ctrl+Z", self._workspace_undo), ("Ctrl+Y", self._workspace_redo),
                                    ("Ctrl+Shift+Z", self._workspace_redo)):
@@ -17246,7 +17268,6 @@ class ItemSearchApp(QWidget):
 
     def add_effects_from_variables(self, template_path, equipid_mapping, status_mapping):  # 直接輸出 .ROC
         import json, copy, os, base64
-        from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
         # === 擷取類別或全域變數 ===
         context = globals()
@@ -18618,8 +18639,6 @@ def prepare_update_notes_dialog(parent, url, on_finished):
     try:
         from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWebEngineCore import QWebEnginePage
-        from PySide6.QtCore import QUrl
-        from PySide6.QtWidgets import QPushButton, QHBoxLayout
     except ImportError as exc:
         print(f"[更新公告] QtWebEngine 無法載入，略過：{exc}")
         on_finished(None)
@@ -18916,7 +18935,6 @@ if __name__ == "__main__":
                         startup_cfg.get("ui_skin", UI_SKIN_FLUENT))
 
     if len(sys.argv) > 1 and sys.argv[1] == "rrf":
-        from RRF_compile_damage_view_raw_v4 import MainUI
 
         window = MainUI()
         window.show()

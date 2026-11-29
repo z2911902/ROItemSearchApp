@@ -1,12 +1,16 @@
 import re
+import sys
 import subprocess
 import tkinter as tk
 from tkinter import filedialog
 from tkinter import messagebox
-from PySide6.QtWidgets import QMessageBox
 import os
 import json
 import importlib.util
+import string
+import pandas as pd
+import skill_tree
+from PySide6.QtWidgets import QMessageBox
 
 # === PURE PYTHON RRF RAW IMPORT (Core shared) ===
 # RRFReader 維持獨立；raw -> legacy compatibility text 改由 ro_core 統一維護。
@@ -198,7 +202,6 @@ job_dict = jobs = DataRegistry.loaded_data["jobs"]
 #job_dict = load_python_dict("data/job_dict.py", "job_dict")#職業job_id
 
 
-import sys, os
 def resource_path(rel_path):
     if hasattr(sys, '_MEIPASS'):
         return os.path.join(sys._MEIPASS, rel_path)
@@ -390,9 +393,6 @@ def resolve_name_conflicts(parsed_items, equipment_blocks):
 
 def load_skill_map(filepath=None):
     global skill_map, skill_map_all, skill_df
-    import skill_tree
-    import pandas as pd
-    import os
 
     # 若 filepath 沒指定 → 不做任何事
     if filepath is None:
@@ -460,8 +460,6 @@ def run_replay_and_dump():
 
 
 #截取技能等級
-import string
-
 def is_valid_skill_name(s):
     # 技能名至少 6 個字元，全部由 A~Z、0~9、_ 組成，且必須包含 _
     if len(s) < 3:
@@ -481,7 +479,6 @@ def is_valid_skill_name(s):
 
 
 
-import re
 
 def parse_skillinfo_list_from_text(content):
 
@@ -548,7 +545,6 @@ def parse_skillinfo_list_from_text(content):
 def bytes_to_int_le(b):
     return int(''.join(reversed(b)), 16)
 
-import re
 
 def extract_session_stats(filepath=None, *, content=None):
     if content is None:

@@ -2,7 +2,8 @@
 import math
 from dataclasses import dataclass
 from PySide6.QtCore import (
-    Qt, QAbstractListModel, QModelIndex, QPersistentModelIndex, QSize, QPointF
+    Qt, QAbstractListModel, QModelIndex, QPersistentModelIndex, QSize, QPointF,
+    QTimer,
 )
 from PySide6.QtGui import QPainter, QPen, QBrush, QColor, QPolygonF, QFont, QFontMetrics, QImage
 from PySide6.QtWidgets import (
@@ -10,10 +11,7 @@ from PySide6.QtWidgets import (
     QListView, QTextEdit, QPushButton, QFrame, QStyledItemDelegate, QComboBox,
     QTreeWidget, QTreeWidgetItem, QHeaderView, QGraphicsView, QGraphicsScene, QFileDialog
 )
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QStyledItemDelegate, QStyle, QComboBox
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QStyle
 initial_steps = [
     ("MATK%", 100),
     ("體型%", 100),

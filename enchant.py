@@ -7,14 +7,10 @@ import random
 from PySide6.QtWidgets import (
     QApplication, QWidget, QListWidget, QTableWidget, QVBoxLayout, QHBoxLayout,
     QComboBox, QTableWidgetItem, QLabel, QTabWidget, QMessageBox, QPushButton,
-    QGroupBox, QPlainTextEdit
+    QGroupBox, QPlainTextEdit, QHeaderView, QToolTip,
 )
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHeaderView
-from PySide6.QtWidgets import QToolTip
-from PySide6.QtGui import QCursor
-from PySide6.QtGui import QFontMetrics
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import Qt, QPoint, Signal, QTimer
+from PySide6.QtGui import QCursor, QFontMetrics
 # ---------------------------------------------------------------
 # 讀檔：自動嘗試多種編碼
 # ---------------------------------------------------------------
@@ -486,14 +482,6 @@ def build_enchant_target_map(enchant_data, item_data, itemdb, require_content=Tr
 # ============================================================
 # PySide6 UI
 # ============================================================
-from PySide6.QtWidgets import (
-    QWidget, QListWidget, QTableWidget, QVBoxLayout, QHBoxLayout,
-    QLineEdit, QLabel, QTabWidget, QTableWidgetItem, QHeaderView,
-    QGroupBox, QPlainTextEdit
-)
-from PySide6.QtCore import Qt, Signal, QTimer
-
-
 def _item_description_to_html(description):
     """將 iteminfo 的說明文字轉成可安全顯示的 HTML，並支援 ^RRGGBB 色碼。"""
     if isinstance(description, str):

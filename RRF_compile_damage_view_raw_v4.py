@@ -1,56 +1,51 @@
 ﻿import sys
+import bisect
+import colorsys
+import csv
+import hashlib
+import math
+import multiprocessing as mp
+import os
+import queue
 import re
+import struct
+import threading
+import time
+import traceback
 from collections import defaultdict
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QPushButton, QTabWidget,
     QTableWidget, QTableWidgetItem, QFileDialog, QLabel,
     QTreeWidget, QTreeWidgetItem, QHBoxLayout, QCheckBox, QProgressBar,
-    QTableView, QSplitter, QAbstractItemView, QScrollBar, QSlider, QSizePolicy
+    QTableView, QSplitter, QAbstractItemView, QScrollBar, QSlider, QSizePolicy,
+    QComboBox, QLineEdit, QSpinBox, QHeaderView, QDialog, QTextEdit, QMenu,
 )
-from PySide6.QtCore import QObject, QThread, Signal, QAbstractTableModel, QModelIndex, QRectF
-import time
-import math
-import colorsys
-import bisect
-import struct
-from PySide6.QtCore import Qt
-import os
+from PySide6.QtCore import (
+    QObject, QThread, Signal, QAbstractTableModel, QModelIndex, QRectF,
+    Qt, QTimer,
+)
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 from matplotlib.font_manager import FontProperties
-from PySide6.QtGui import QFontMetrics
 import mplcursors
-from PySide6.QtWidgets import QComboBox
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QLineEdit
-from PySide6.QtWidgets import QSpinBox
-from PySide6.QtGui import QColor, QPainter, QImage, QPen, QBrush
-from PySide6.QtGui import QGuiApplication, QClipboard
+from PySide6.QtGui import (
+    QFontMetrics, QColor, QPainter, QImage, QPen, QBrush, QGuiApplication,
+    QClipboard, QKeySequence, QAction,
+)
 from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
-from PySide6.QtWidgets import QMessageBox
-import threading
-import multiprocessing as mp
-import queue
-from PySide6.QtWidgets import QHeaderView
-from collections import defaultdict
 from matplotlib.ticker import FuncFormatter, MultipleLocator
 from matplotlib.widgets import SpanSelector
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QTextEdit, QPushButton
 font_path = r"C:\Windows\Fonts\msjh.ttc"  # 微軟正黑體
-from PySide6.QtGui import QKeySequence, QAction
-from PySide6.QtWidgets import QMenu
 
 # Pure-Python RRF parser: no RagnarokReplayExample.exe / copy.txt required.
 from rrf_reader import RRFIncrementalReader
 
 font = FontProperties(fname=font_path)
-import traceback
 plt.rcParams['font.family'] = font.get_name()
 plt.rcParams['font.sans-serif'] = [font.get_name()]
 plt.rcParams['axes.unicode_minus'] = False
 
-import csv
 SHOW_UNKNOWN_COUPLESTATUS = False  # True=顯示未知能力ID, False=隱藏不顯示
 # 沒對應到 PAR_CHANGE_STAT_MAP 時，要不要顯示
 SHOW_UNKNOWN_PAR_CHANGE = False  # True=顯示未知, False=隱藏
@@ -3206,8 +3201,6 @@ def get_drop_highlight_color(effect_id):
 
     return None
 
-import hashlib
-import os
 
 
 def load_gat_navigation(path):

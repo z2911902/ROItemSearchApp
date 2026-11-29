@@ -1,6 +1,7 @@
 ﻿# monster_lookup_dialog.py
 import json
 from pathlib import Path
+import sys
 import re
 import threading
 import time
@@ -12,10 +13,18 @@ from ro_core import (
     stage18_decode_monster_element as _core_stage18_decode_monster_element,
     stage18_parse_monster_payload as _core_stage18_parse_monster_payload,
 )
-import requests
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-import sys
+import requests
+from PySide6.QtCore import QObject, Signal, Slot, QThread, Qt, QUrl
+from PySide6.QtGui import QPixmap
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QSplitter,
+    QLineEdit, QPushButton, QLabel, QMessageBox, QWidget,
+    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QComboBox,
+    QTreeWidget, QTreeWidgetItem,
+)
 
 # ─── 內建 RO Navigation 搜尋索引（無須 ro_navigation_index.py） ───
 # -*- coding: utf-8 -*-
@@ -358,16 +367,6 @@ def search_navigation_and_cache(
 
 
 # ─── 原怪物查詢 UI / 快取 / API ───
-
-from PySide6.QtCore import QObject, Signal, Slot, QThread, Qt, QUrl
-from PySide6.QtGui import QPixmap
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QSplitter,
-    QLineEdit, QPushButton, QLabel, QMessageBox, QWidget,
-    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QComboBox,
-    QTreeWidget, QTreeWidgetItem,
-)
 # ================= monster =================
 MONSTER_CACHE_DIR = Path("data", "monster")
 
