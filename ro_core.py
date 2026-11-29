@@ -6114,9 +6114,19 @@ def stage17_replace_custom_calls(formula, weapon_class):
     )
 
 
+def stage17_normalize_formula_variables(formula):
+    """Convert legacy formula names to the canonical English identifiers."""
+    text = _stage17_text(formula)
+    for old, new in (("手推車重量", "CartWeight"), ("推車重量", "CartWeight"),
+                     ("武器重量", "WeaponWeight"), ("盾牌重量", "ShieldWeight"),
+                     ("武器等級", "WeaponLevel")):
+        text = text.replace(old, new)
+    return text
+
+
 def stage17_eval_formula_with_vars(formula, allowed_vars):
     """與 Desktop 相容的公式展開與求值。"""
-    expanded = _stage17_text(formula)
+    expanded = stage17_normalize_formula_variables(formula)
     variables = allowed_vars if isinstance(allowed_vars, dict) else {}
     for name, value in variables.items():
         expanded = _stage17_re.sub(
@@ -6906,6 +6916,14 @@ def _stage17_build_variables(request, data, context, effect_dict, damage):
     special = damage.get("special", {}) if isinstance(damage, dict) else {}
     if not isinstance(special, dict):
         special = {}
+    weights = damage.get("skill_weights", {}) if isinstance(damage, dict) else {}
+    if not isinstance(weights, dict):
+        weights = {}
+    for name, key in (("WeaponWeight", "weapon"), ("CartWeight", "cart"),
+                      ("ShieldWeight", "shield")):
+        variables[name] = max(0, _stage17_int(weights.get(key, 0)))
+    levels = _stage17_context_map(context, "weapon_level_map")
+    variables["WeaponLevel"] = _stage17_int(levels.get(4, levels.get("4", 0)))
     # total_SRL：左手裝備精煉值（Desktop slot 3），不再使用特殊狀態手動輸入。
     refine_inputs = getattr(request, "refine_inputs", {}) or {}
     variables["total_SRL"] = _stage17_int(refine_inputs.get(3, refine_inputs.get("3", 0)))

@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.63-261129"
+Version = "v0.9.65-261129"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -214,6 +214,7 @@ from ro_core import (
     stage17_get_size_penalty as _core_stage17_get_size_penalty,
     stage17_replace_custom_calls as _core_stage17_replace_custom_calls,
     stage17_replace_gusklv_calls as _core_stage17_replace_gusklv_calls,
+    stage17_normalize_formula_variables as _normalize_skill_formula,
     # === STAGE 21.24 DESKTOP/WEB SHARED SKILL TIMING CORE ===
     stage24_calculate_skill_timing_from_effects as _core_stage24_calculate_skill_timing_from_effects,
     stage25_calculate_no_cast_from_effects as _core_stage25_calculate_no_cast_from_effects,
@@ -4919,6 +4920,9 @@ def load_skill_map(filepath=None):
         return
 
     skill_df = pd.read_csv(filepath)
+    for column in (name for name in skill_df.columns if "Calculation" in name):
+        skill_df[column] = skill_df[column].map(
+            lambda value: _normalize_skill_formula(value) if isinstance(value, str) else value)
 
     # === ItemSearchApp 用 ===
     skill_map = dict(zip(skill_df["ID"], skill_df["Name"]))
@@ -8454,7 +8458,8 @@ class ItemSearchApp(QWidget):
         skill_formula = self.skill_formula_input.text()
         weapon_class = global_weapon_type_map.get(4, 0)
         # 組合新的 state_key
-        state_key = f"{weapon_class}|{MHP_NOW}|{MSP_NOW}|{BaseLv}|{Use_skill_levels}|{skill_formula}|{skill_key}|{skill_lv}|{equip_state}|{special_state}|{size_key}|{element_key}|{race_key}|{class_key}|{d_ef}|{defc}|{res}|{mdef}|{mdefc}|{mres}|{element_lv_key}|{user_element_key}|{total_STR}|{total_AGI}|{total_VIT}|{total_INT}|{total_DEX}|{total_LUK}|{total_POW}|{total_STA}|{total_WIS}|{total_SPL}|{total_CON}|{total_CRT}|{MD_BETELGEUSE_data}|{damage_reduction_key}"
+        weight_state = tuple(widget.text() for widget in self.skill_weight_inputs.values())
+        state_key = f"{weight_state}|{weapon_class}|{MHP_NOW}|{MSP_NOW}|{BaseLv}|{Use_skill_levels}|{skill_formula}|{skill_key}|{skill_lv}|{equip_state}|{special_state}|{size_key}|{element_key}|{race_key}|{class_key}|{d_ef}|{defc}|{res}|{mdef}|{mdefc}|{mres}|{element_lv_key}|{user_element_key}|{total_STR}|{total_AGI}|{total_VIT}|{total_INT}|{total_DEX}|{total_LUK}|{total_POW}|{total_STA}|{total_WIS}|{total_SPL}|{total_CON}|{total_CRT}|{MD_BETELGEUSE_data}|{damage_reduction_key}"
         MD_BETELGEUSE_state_key = f"{size_key}|{element_key}|{race_key}|{class_key}|{element_lv_key}|{d_ef}|{defc}|{res}|{mdef}|{mdefc}|{mres}|{damage_reduction_key}"
         #print(f"{MD_BETELGEUSE_state_key}")
 
@@ -12164,6 +12169,7 @@ class ItemSearchApp(QWidget):
 
         damage = {
             "skill_id": self.skill_box.currentData(),
+            "skill_weights": {key: self._core_int_from_widget(widget, 0) for key, widget in self.skill_weight_inputs.items()},
             "skill_level": self._core_int_from_widget(self.skill_LV_input, 1),
             "attack_element": self.attack_element_box.currentData(),
             "formula_override": self.skill_formula_input.text().strip() or None,
@@ -13503,16 +13509,22 @@ class ItemSearchApp(QWidget):
         # 「受攻擊屬性」沒有包含在舊版的平面專案欄位裡；空白／舊專案回到無屬性。
         set_combo_data(getattr(self, "monster_body_element_box", None),
                        state.get("monster_attack_element", 0))
+        weights = state.get("skill_weights") or {}
+        for key, widget in getattr(self, "skill_weight_inputs", {}).items():
+            try:
+                widget.setText(str(max(0, int(weights.get(key, 0) or 0))))
+            except (TypeError, ValueError):
+                widget.setText("0")
         if not state:
             return
-
         set_combo_data(getattr(self, "skill_box", None), state.get("skill_id"))
         if state.get("skill_level") is not None and getattr(self, "skill_LV_input", None) is not None:
             self.skill_LV_input.setText(str(state.get("skill_level")))
         if "formula_override" in state and getattr(self, "skill_formula_input", None) is not None:
             formula = state.get("formula_override")
             if formula is not None:
-                self.skill_formula_input.setText(str(formula))
+                self.skill_formula_input.setText(_normalize_skill_formula(str(formula)))
+        self._update_skill_weight_fields()
         set_combo_data(getattr(self, "attack_element_box", None), state.get("attack_element"))
 
         if getattr(self, "hp_slider", None) is not None and state.get("hp_percent") is not None:
@@ -13609,6 +13621,7 @@ class ItemSearchApp(QWidget):
                 if getattr(self, "monster_body_element_box", None) is not None else 0
             ),
             "skill_id": self.skill_box.currentData(),
+            "skill_weights": {key: self._core_int_from_widget(widget, 0) for key, widget in self.skill_weight_inputs.items()},
             "skill_level": self._core_int_from_widget(self.skill_LV_input, 1),
             "formula_override": self.skill_formula_input.text().strip() or None,
             "attack_element": self.attack_element_box.currentData(),
@@ -16419,6 +16432,39 @@ class ItemSearchApp(QWidget):
         
         layout.insertLayout(0, skill_select_layout_top)
         layout.insertLayout(1, skill_select_layout_bottom)
+        weight_layout = QHBoxLayout()
+        self.skill_weight_inputs = {}
+        self.skill_weight_labels = {}
+        for key, label in (("weapon", "武器重量"), ("cart", "手推車重量"), ("shield", "盾牌重量")):
+            caption = QLabel(label)
+            field = QLineEdit("0")
+            field.setValidator(QIntValidator(0, 1000000, field))
+            field.setFixedWidth(80)
+            field.editingFinished.connect(self.trigger_total_effect_update)
+            weight_layout.addWidget(caption)
+            weight_layout.addWidget(field)
+            self.skill_weight_labels[key] = caption
+            self.skill_weight_inputs[key] = field
+        weight_layout.addStretch()
+
+        def update_weight_fields(*_args):
+            row = skill_map_all.get(self.skill_box.currentData(), {}) or {}
+            formulas = " ".join(str(value) for key, value in row.items()
+                                if "Calculation" in key and value is not None)
+            formulas += " " + self.skill_formula_input.text()
+            formulas = _normalize_skill_formula(formulas)
+            for key, variable in (("weapon", "WeaponWeight"),
+                                  ("cart", "CartWeight"),
+                                  ("shield", "ShieldWeight")):
+                visible = bool(re.search(r"\b" + variable + r"\b", formulas))
+                self.skill_weight_labels[key].setVisible(visible)
+                self.skill_weight_inputs[key].setVisible(visible)
+
+        self.skill_box.currentIndexChanged.connect(update_weight_fields)
+        self.skill_formula_input.textChanged.connect(update_weight_fields)
+        self._update_skill_weight_fields = update_weight_fields
+        update_weight_fields()
+        layout.insertLayout(2, weight_layout)
         
         # 建立水平區塊
         button_row = QHBoxLayout()

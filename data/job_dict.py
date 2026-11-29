@@ -1,4 +1,4 @@
-
+﻿
 #6大12分支職業點數 "point":"49/49/20/69/59"
 #貓 ,"point":"59/59"
 #超初 ,"point":"98/69/59"
@@ -25,7 +25,7 @@ job_dict = {
     4308: {"GetPureJob": [4218,4308],"id": "SUM","id_jobneme": "Spirit_Handler","id_jobneme_OL": "Do_Summoner","selectskill": "SU/SH", "name": "魂靈師", "TJobMaxPoint": [5,7,5,9,12,5,9,6,5,9,7,4],"point":"59/59","MHP_MSP":True},
     4307: {"GetPureJob": [0,23,4001,4190,4307],"id": "SN","id_jobneme": "Hyper_Novice","id_jobneme_OL": "Supernovice/Supernovice2","selectskill": "HN", "name": "終極初學者", "TJobMaxPoint": [10,5,6,10,6,6,10,5,4,10,8,3],"point":"98/69/59","MHP_MSP":True},
     4306: {"GetPureJob": [24,4215,4306],"id": "RE","id_jobneme": "Night_Watch","id_jobneme_OL": "Gunslinger/Rebellion","selectskill": "RL/NW", "name": "夜行者", "TJobMaxPoint": [3,8,6,8,11,7,11,6,6,0,10,6],"point":"69/69/59","MHP_MSP":True},
-    4304: {"GetPureJob": [25,4211,4304],"id": "OB","id_jobneme": "Shinkiro","id_jobneme_OL": "Ninja/Kagerou","selectskill": "NJ/KO/SS", "name": "流浪忍者", "TJobMaxPoint": [10,12,6,6,10,3,10,10,5,1,6,8],"point":"69/69/59","MHP_MSP":True},
+    4304: {"GetPureJob": [25,4211,4304],"id": "OB","id_jobneme": "Shinkiro","id_jobneme_OL": "Ninja/Kagerou","selectskill": "NJ/KO/SS", "name": "流浪忍者", "TJobMaxPoint": [10,8,6,6,10,3,10,10,5,1,6,8],"point":"69/69/59","MHP_MSP":True},
     4305: {"GetPureJob": [25,4212,4305],"id": "KO","id_jobneme": "Shiranui","id_jobneme_OL": "Ninja/Oboro","selectskill": "NJ/KO/SS", "name": "疾風忍者", "TJobMaxPoint": [6,8,6,10,10,3,5,8,10,4,6,7],"point":"69/69/59","MHP_MSP":True},
     4303: {"GetPureJob": [4046,4049,4240,4303],"id": "SL","id_jobneme": "Soul_Ascetic","id_jobneme_OL": "Taekwon/Linker/Soul_Reaper","selectskill": "SP/SOA", "name": "契靈士", "TJobMaxPoint": [3,7,7,11,13,2,0,8,8,13,8,3],"point":"49/49/69/59","MHP_MSP":True},
     4302: {"GetPureJob": [4046,4047,4239,4302],"id": "SE","id_jobneme": "Sky_Emperor","id_jobneme_OL": "Taekwon/Star/Star_Emperor","selectskill": "TK/SJ/SKE", "name": "天帝", "TJobMaxPoint": [12,10,6,3,9,3,12,10,3,0,7,7],"point":"49/49/69/59","MHP_MSP":True},
