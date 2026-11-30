@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.0-261130"
+Version = "v0.10.1-261201"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -13,7 +13,10 @@ import os
 import re
 import subprocess
 import sys
+import shutil
+import tempfile
 import time
+from urllib.parse import quote, urlsplit
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -746,6 +749,51 @@ def tr(key, default=None, **kwargs):
 
 
 LangManager.load("zh_TW")
+
+
+def get_program_update_downloads(version):
+    """Pin download URLs and SHA-256 to the same release asset."""
+    response = requests.get(
+        f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tags/{quote(version, safe='')}",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "ROItemSearchApp-Updater"},
+        timeout=(4, 15),
+    )
+    response.raise_for_status()
+    release = response.json()
+    if release.get("tag_name") != version:
+        raise ValueError("GitHub 回傳的版本與指定版本不符。")
+    for name in ("ROItemSearchApp.zip", "ItemSearchApp.zip"):
+        asset = next((entry for entry in release.get("assets", []) if entry.get("name") == name), None)
+        if asset is not None:
+            break
+    else:
+        raise ValueError("此版本缺少程式安裝 ZIP。")
+    digest = asset.get("digest") or ""
+    if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+        raise ValueError("此版本尚未提供 SHA-256，無法安全驗證更新包。請重新上傳 Release 安裝包。")
+    official = asset.get("browser_download_url", "")
+    if not official.startswith(f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/"):
+        raise ValueError("GitHub 安裝包下載網址無效。")
+    return {"version": version, "sha256": digest.split(":", 1)[1],
+            "urls": [official, "https://download.githubcdn.com/?url=" + official]}
+
+
+class ProgramUpdateMetadataWorker(QThread):
+    ready = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, version):
+        super().__init__(QApplication.instance())
+        self.version = version
+
+    def run(self):
+        try:
+            result = get_program_update_downloads(self.version)
+            if not self.isInterruptionRequested():
+                self.ready.emit(result)
+        except Exception as exc:
+            if not self.isInterruptionRequested():
+                self.failed.emit(str(exc))
 
 
 class InitWorker(QThread):
@@ -13777,28 +13825,78 @@ class ItemSearchApp(QWidget):
 
 
     def do_update(self, version=None):
+        process = getattr(self, "_program_update_process", None)
+        if process is not None and process.poll() is None:
+            return
         ver = (version or self._remote_version or "").strip()
         if not ver:
             QMessageBox.warning(self, tr("message.title.notice"), tr("message.no_program_update"))
             return
-        zip_url = ZIP_URL_TEMPLATE.format(ver=ver)
-
-        updater_path = os.path.join(os.getcwd(), UPDATER_EXE)
-        if not os.path.exists(updater_path):
-            QMessageBox.critical(self, tr("message.title.update_failed"), tr("message.updater_not_found", updater=UPDATER_EXE))
+        if getattr(self, "_program_update_metadata_worker", None) is not None:
             return
-
-        # 你要呼叫的格式：
-        # update.exe  <zip_url>  ItemSearchApp.exe
-        try:
-            subprocess.Popen([updater_path, zip_url, TARGET_EXE], cwd=os.getcwd())
-        except Exception as e:
-            QMessageBox.critical(self, tr("message.title.update_failed"), tr("message.updater_start_failed", error=e))
+        updater_path = Path(get_app_base_dir(), UPDATER_EXE)
+        if not updater_path.is_file():
+            QMessageBox.critical(self, "更新失敗", f"找不到獨立更新器：{updater_path}")
             return
+        progress = QProgressDialog("正在取得指定版本的下載網址與 SHA-256...", "取消", 0, 0, self)
+        progress.setMinimumDuration(0)
+        progress.show()
+        worker = ProgramUpdateMetadataWorker(ver)
+        self._program_update_metadata_worker = worker
+        progress.canceled.connect(worker.requestInterruption)
 
-        # 更新器啟動後，主程式自己關掉比較乾淨（讓 updater 覆蓋檔案）
-        self._skip_close_confirm = True
-        self.close()
+        def failed(message):
+            progress.close()
+            QMessageBox.critical(self, "更新失敗", message)
+
+        def launch(info):
+            if worker.isInterruptionRequested() or progress.wasCanceled():
+                return
+            progress.close()
+            runtime_dir = Path(tempfile.mkdtemp(prefix="ROItemSearchApp-updater-"))
+            try:
+                temporary_exe = runtime_dir / "update.exe"
+                shutil.copy2(updater_path, temporary_exe)
+                ready_file = runtime_dir / "ready.txt"
+                import psutil
+                arguments = [str(temporary_exe), "--sha256", info["sha256"],
+                             "--version", info["version"], "--install-dir", get_app_base_dir(),
+                             "--target", TARGET_EXE, "--parent-pid", str(os.getpid()),
+                             "--parent-created", str(psutil.Process().create_time()),
+                             "--ready-file", str(ready_file)]
+                for url in info["urls"]:
+                    arguments.extend(["--url", url])
+                process = subprocess.Popen(arguments, cwd=get_app_base_dir())
+                timer = QTimer(self)
+                timer.setInterval(200)
+                self._program_update_handoff_timer = timer
+                self._program_update_process = process
+
+                def check_ready():
+                    if ready_file.is_file():
+                        timer.stop()
+                        self._skip_close_confirm = True
+                        self.close()
+                    elif process.poll() is not None:
+                        timer.stop()
+                        # Executable has exited, so its temporary copy is unlocked.
+                        shutil.rmtree(runtime_dir, ignore_errors=True)
+                timer.timeout.connect(check_ready)
+                timer.start()
+            except Exception as exc:
+                shutil.rmtree(runtime_dir, ignore_errors=True)
+                failed(f"無法啟動獨立單檔更新器：{exc}")
+
+        def finished():
+            progress.close()
+            if self._program_update_metadata_worker is worker:
+                self._program_update_metadata_worker = None
+            worker.deleteLater()
+
+        worker.ready.connect(launch)
+        worker.failed.connect(failed)
+        worker.finished.connect(finished)
+        worker.start()
 
     def check_update(self):
         program_update_info = self.get_program_update_info(show_error=False)

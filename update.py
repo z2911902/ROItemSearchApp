@@ -1,247 +1,371 @@
-# update_helper_pyside6.py
+"""Standalone updater. Build this file separately with PyInstaller --onefile.
+
+Do not import application modules: the installed application and updater may
+both be replaced while this temporary copy is running.
+"""
+import argparse
+import hashlib
 import os
-import sys
-import time
-import io
-import zipfile
+from pathlib import Path, PurePosixPath
+from queue import Empty, Full, Queue
+import re
 import shutil
+import stat
 import subprocess
+import sys
+import tempfile
+from threading import Condition, Event, Thread
+import time
+from urllib.parse import urlsplit
+import zipfile
 
-import requests
 import psutil
-
-from PySide6.QtCore import Qt, QThread, Signal
+import requests
+from PySide6.QtCore import QThread, QTimer, Signal
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QLabel, QProgressBar, QVBoxLayout, QMessageBox
+    QApplication, QComboBox, QLabel, QProgressBar, QPushButton,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
+class SourceChanged(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def network_events(url, check):
+    """Network waits never block source selection; readers never write files."""
+    messages = Queue(maxsize=2)
+    stopped = Event()
+
+    def send(kind, value=None):
+        while not stopped.is_set():
+            try:
+                messages.put((kind, value), timeout=0.1)
+                return True
+            except Full:
+                pass
+        return False
+
+    def read():
+        try:
+            with requests.get(url, stream=True, timeout=(5, 10),
+                              headers={"User-Agent": "ROItemSearchApp-Updater"}) as response:
+                response.raise_for_status()
+                if not send("size", response.headers.get("Content-Length", "0")):
+                    return
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if stopped.is_set() or (chunk and not send("chunk", chunk)):
+                        return
+            send("done")
+        except Exception as exc:
+            send("error", exc)
+
+    check()
+    Thread(target=read, daemon=True, name="updater-download").start()
+    try:
+        while True:
+            check()
+            try:
+                kind, value = messages.get(timeout=0.1)
+            except Empty:
+                continue
+            check()
+            if kind == "done":
+                return
+            if kind == "error":
+                raise value
+            yield kind, value
+    finally:
+        stopped.set()
+
+
+def validate_options(options):
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", options.sha256):
+        raise ValueError("必須提供 GitHub 官方的 SHA-256，無法略過驗證。")
+    if not options.urls or any(urlsplit(url).scheme != "https" or not urlsplit(url).netloc
+                               for url in options.urls):
+        raise ValueError("請提供有效的 HTTPS 下載網址。")
+    if Path(options.target).name != options.target or ":" in options.target or "\\" in options.target:
+        raise ValueError("主程式名稱不可包含路徑。")
+
+
+def protected_file(relative):
+    name = relative.as_posix().casefold()
+    return (relative.name.casefold() == ".env" or name.startswith("equip_presets/")
+            or name in {"data/config.json", "data/workspace_session.json",
+                        "data/.pending_data_updates.json", "data/.pending_data_updates.tmp"})
+
+
+def stage_archive(archive, staging, target):
+    """Extract and check CRC before the application is asked to close."""
+    seen = set()
+    with zipfile.ZipFile(archive) as package:
+        for member in package.infolist():
+            path = PurePosixPath(member.filename.replace("\\", "/"))
+            if (path.is_absolute() or ".." in path.parts or any(":" in part for part in path.parts)
+                    or not path.parts or path.parts[0] != "ROItemSearchApp"
+                    or stat.S_ISLNK(member.external_attr >> 16)):
+                raise ValueError(f"更新包包含無效路徑：{member.filename}")
+            relative = Path(*path.parts[1:])
+            if member.is_dir():
+                continue
+            key = relative.as_posix().casefold()
+            if key in seen or not path.parts[1:]:
+                raise ValueError(f"更新包包含重複或無效檔案：{member.filename}")
+            seen.add(key)
+            destination = staging / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with package.open(member) as source, destination.open("wb") as output:
+                shutil.copyfileobj(source, output)
+    if not (staging / target).is_file() or not (staging / target).stat().st_size:
+        raise ValueError(f"更新包缺少主程式：{target}")
+
+
+def install_files(staging, install_dir, backup, progress=lambda *args: None):
+    files = [path for path in staging.rglob("*") if path.is_file()
+             and not protected_file(path.relative_to(staging))]
+    installed = []
+    try:
+        for index, source in enumerate(files, 1):
+            relative = source.relative_to(staging)
+            destination = install_dir / relative
+            if not destination.resolve().is_relative_to(install_dir.resolve()):
+                raise ValueError(f"安裝路徑超出程式目錄：{relative}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            saved = backup / relative
+            existed = destination.exists()
+            if existed:
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(destination, saved)
+            # os.replace is atomic for each file; record only successful writes.
+            os.replace(source, destination)
+            installed.append((destination, saved if existed else None))
+            progress(index, len(files))
+    except Exception as exc:
+        errors = []
+        for destination, saved in reversed(installed):
+            try:
+                if saved is None:
+                    destination.unlink(missing_ok=True)
+                else:
+                    os.replace(saved, destination)
+            except Exception as restore_error:
+                errors.append(f"{destination}: {restore_error}")
+        suffix = ("；還原未完成，備份位於 " + str(backup) + "：" + "; ".join(errors)
+                  if errors else "；已還原原程式檔案。")
+        raise RuntimeError(f"安裝失敗：{exc}{suffix}") from exc
+
+
 class UpdateWorker(QThread):
-    stage = Signal(str)          # 大標題
-    detail = Signal(str)         # 細節文字
-    progress = Signal(int)       # 0~100
+    stage = Signal(str)
+    detail = Signal(str)
+    progress = Signal(int)
+    installing = Signal(bool)
     done = Signal()
     failed = Signal(str)
 
-    def __init__(self, zip_url: str, target_exe: str, parent=None):
-        super().__init__(parent)
-        self.zip_url = zip_url
-        self.target_exe = target_exe
+    def __init__(self, options):
+        super().__init__()
+        validate_options(options)
+        self.options = options
+        self.condition = Condition()
+        self.selection = 0
+        self.revision = 0
+        self.in_install = False
+
+    def select_source(self, index):
+        with self.condition:
+            if not self.in_install:
+                self.selection = index
+                self.revision += 1
+                self.condition.notify_all()
+
+    def cancel(self):
+        self.requestInterruption()
+        with self.condition:
+            self.condition.notify_all()
+
+    def check(self, revision):
+        if self.isInterruptionRequested():
+            raise Cancelled()
+        with self.condition:
+            if revision != self.revision:
+                raise SourceChanged()
+
+    def download(self, path, revision, selection):
+        urls = self.options.urls if selection == 0 else [self.options.urls[selection - 1]]
+        errors = []
+        for url in urls:
+            self.check(revision)
+            self.stage.emit("正在下載更新檔...")
+            self.detail.emit(url)
+            self.progress.emit(0)
+            digest = hashlib.sha256()
+            total = downloaded = 0
+            events = network_events(url, lambda: self.check(revision))
+            try:
+                with path.open("wb") as output:
+                    for kind, value in events:
+                        if kind == "size":
+                            total = int(value) if str(value).isdigit() else 0
+                            continue
+                        digest.update(value)
+                        output.write(value)
+                        downloaded += len(value)
+                        self.progress.emit(min(99, downloaded * 100 // total) if total else 0)
+                        self.detail.emit(f"{downloaded // 1024:,} KB" +
+                                         (f" / {total // 1024:,} KB" if total else ""))
+                self.check(revision)
+                self.stage.emit("正在驗證 SHA-256...")
+                if digest.hexdigest() != self.options.sha256.lower():
+                    raise ValueError("SHA-256 不符，來源可能尚未同步，原程式已保留。")
+                self.progress.emit(100)
+                return
+            except (Cancelled, SourceChanged):
+                raise
+            except Exception as exc:
+                errors.append(f"{url}：{exc}")
+                self.detail.emit(str(exc))
+            finally:
+                events.close()
+        raise RuntimeError("所有指定來源均失敗，可切換來源或按重試。\n" + "\n".join(errors))
+
+    def wait_for_parent(self):
+        pid = self.options.parent_pid
+        if pid <= 0:
+            return
+        try:
+            parent = psutil.Process(pid)
+            if self.options.parent_created and abs(parent.create_time() - self.options.parent_created) > 0.01:
+                return
+            self.stage.emit("驗證完成，等待主程式關閉...")
+            parent.wait(timeout=120)
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.TimeoutExpired as exc:
+            raise RuntimeError("主程式尚未關閉，請關閉主程式後按重試。") from exc
 
     def run(self):
-        try:
-            data = self.download_with_progress()
-            self.wait_or_kill_process()
-            self.extract_and_replace(data)
-
-            self.stage.emit("✅ 更新完成，啟動主程式...")
-            self.detail.emit("")
-            self.progress.emit(100)
-
-            # 重啟主程式
-            subprocess.Popen([self.target_exe], shell=True)
-            time.sleep(1.0)
-
-            self.done.emit()
-        except Exception as e:
-            self.failed.emit(str(e))
-
-    def download_with_progress(self) -> bytes:
-        self.stage.emit("📥 正在下載更新檔...")
-        self.detail.emit("")
-        self.progress.emit(0)
-
-        response = requests.get(self.zip_url, stream=True, timeout=60)
-        response.raise_for_status()
-
-        total = int(response.headers.get("content-length", 0))
-        downloaded = 0
-        data = io.BytesIO()
-        last_percent = -1
-
-        for chunk in response.iter_content(chunk_size=8192):
-            if not chunk:
-                continue
-            data.write(chunk)
-            downloaded += len(chunk)
-
-            if total > 0:
-                percent = int(downloaded * 100 / total)
-                if percent != last_percent:
-                    self.stage.emit("📥 下載中...")
-                    self.detail.emit(f"{downloaded // 1024} KB / {total // 1024} KB")
-                    self.progress.emit(max(0, min(100, percent)))
-                    last_percent = percent
-            else:
-                # 沒有 content-length 時，只能顯示已下載
-                self.stage.emit("📥 下載中...")
-                self.detail.emit(f"{downloaded // 1024} KB")
-                # 不亂跳：維持 0，等完成再設 100
-
-        self.stage.emit("✅ 下載完成")
-        self.detail.emit("")
-        self.progress.emit(100)
-        return data.getvalue()
-
-    def wait_or_kill_process(self):
-        self.stage.emit(f"⏳ 等待手動 {self.target_exe} 關閉中...")
-        self.detail.emit("")
-        self.progress.emit(0)
-
-        start = time.time()
-        while time.time() - start < 30:
-            running = [
-                p for p in psutil.process_iter(["name"])
-                if (p.info.get("name") or "").lower() == self.target_exe.lower()
-            ]
-            if not running:
+        install_dir = Path(self.options.install_dir).resolve()
+        while not self.isInterruptionRequested():
+            with self.condition:
+                revision, selection = self.revision, self.selection
+            work = None
+            keep_backup = False
+            try:
+                work = Path(tempfile.mkdtemp(prefix=".ro-update-", dir=install_dir))
+                archive = work / "update.zip"
+                self.download(archive, revision, selection)
+                self.stage.emit("正在檢查更新包...")
+                staging = work / "staging"
+                stage_archive(archive, staging, self.options.target)
+                self.check(revision)
+                with self.condition:
+                    self.check(revision)
+                    self.in_install = True
+                self.installing.emit(True)
+                if self.options.ready_file:
+                    Path(self.options.ready_file).write_text("verified", encoding="ascii")
+                self.wait_for_parent()
+                self.stage.emit("正在備份並安裝更新...")
+                keep_backup = True
+                install_files(staging, install_dir, work / "backup",
+                              lambda current, total: self.progress.emit(current * 100 // total))
+                subprocess.Popen([str(install_dir / self.options.target)], cwd=install_dir)
+                keep_backup = False
+                self.stage.emit("更新完成")
+                self.done.emit()
                 return
-            time.sleep(0.5)
-
-        self.stage.emit("💀 強制關閉主程式")
-        self.detail.emit("")
-        for proc in psutil.process_iter(["name"]):
-            name = (proc.info.get("name") or "").lower()
-            if name == self.target_exe.lower():
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-        time.sleep(1)
-
-    def extract_and_replace(self, data: bytes):
-        temp_dir = "update_temp"
-        if os.path.exists(temp_dir):
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-        self.stage.emit("📂 正在解壓縮更新...")
-        self.detail.emit("")
-        self.progress.emit(0)
-
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            z.extractall(temp_dir)
-
-        # ===== 關鍵設定 =====
-
-        OUTER_DIR = "ROItemSearchApp"   # zip 最外層資料夾名稱
-
-        current_updater_name = os.path.basename(sys.argv[0]).lower()
-        exclude_names = {
-            current_updater_name,
-            "updater.exe",
-        }
-
-        # ===== 收集要複製的檔案 =====
-        file_paths = []
-
-        base_dir = os.path.join(temp_dir, OUTER_DIR)
-        if not os.path.isdir(base_dir):
-            raise RuntimeError(f"更新包缺少資料夾：{OUTER_DIR}")
-
-        for root, _, files in os.walk(base_dir):
-            for fn in files:
-                if fn.lower() in exclude_names:
-                    continue
-                file_paths.append(os.path.join(root, fn))
-
-        total_files = max(1, len(file_paths))
-
-        self.stage.emit("📂 正在覆蓋檔案...")
-        copied = 0
-
-        # ===== 開始覆蓋 =====
-        for src_path in file_paths:
-            # 這裡 rel 是「相對於 ItemSearchApp」的路徑
-            rel = os.path.relpath(src_path, base_dir)
-            dst_path = os.path.join(os.getcwd(), rel)
-
-            os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-            shutil.copy2(src_path, dst_path)
-
-            copied += 1
-            percent = int(copied * 100 / total_files)
-            self.stage.emit("📂 覆蓋檔案中")
-            self.detail.emit(f"{copied} / {total_files}")
-            self.progress.emit(max(0, min(100, percent)))
-
-        shutil.rmtree(temp_dir, ignore_errors=True)
-
-
+            except SourceChanged:
+                continue
+            except Cancelled:
+                return
+            except Exception as exc:
+                self.failed.emit(str(exc) + (f"\n備份與紀錄保留於：{work}" if keep_backup else ""))
+            finally:
+                with self.condition:
+                    self.in_install = False
+                self.installing.emit(False)
+                if work is not None and not keep_backup:
+                    shutil.rmtree(work, ignore_errors=True)
+            with self.condition:
+                while revision == self.revision and not self.isInterruptionRequested():
+                    self.condition.wait(timeout=0.2)
 
 
 class UpdaterWindow(QWidget):
-    def __init__(self, zip_url: str, target_exe: str):
+    def __init__(self, options):
         super().__init__()
-        self.zip_url = zip_url
-        self.target_exe = target_exe
-
-        self.setWindowTitle("自動更新中...")
-        self.setFixedSize(420, 120)
-
-        self.label_stage = QLabel("準備中...")
-        self.label_stage.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-
+        self.setWindowTitle(f"程式更新 {options.version}")
+        self.setFixedSize(480, 210)
+        self.label_stage = QLabel("準備下載...")
+        self.sources = QComboBox()
+        self.sources.addItem("自動（GitHub → 代理）")
+        for index, url in enumerate(options.urls):
+            self.sources.addItem("GitHub 官方" if urlsplit(url).hostname == "github.com"
+                                 else f"代理 {index}：{urlsplit(url).hostname}")
         self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-
         self.label_detail = QLabel("")
-        self.label_detail.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.label_detail.setStyleSheet("color: palette(mid);")
-
-        layout = QVBoxLayout()
-        layout.addWidget(self.label_stage)
-        layout.addWidget(self.progress)
-        layout.addWidget(self.label_detail)
-        self.setLayout(layout)
-
-        #self.move_to_bottom_right()
-
-        self.worker = UpdateWorker(zip_url, target_exe)
+        self.retry = QPushButton("重試目前來源")
+        for label in (self.label_stage, self.label_detail):
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            label.setMinimumWidth(0)
+        layout = QVBoxLayout(self)
+        for widget in (self.label_stage, self.sources, self.progress, self.label_detail, self.retry):
+            layout.addWidget(widget)
+        self.worker = UpdateWorker(options)
         self.worker.stage.connect(self.label_stage.setText)
         self.worker.detail.connect(self.label_detail.setText)
         self.worker.progress.connect(self.progress.setValue)
-        self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
-
-        # 開窗後立刻開始
+        self.worker.installing.connect(self.set_installing)
+        self.worker.done.connect(lambda: QTimer.singleShot(100, self.close))
+        self.sources.activated.connect(self.worker.select_source)
+        self.retry.clicked.connect(lambda: self.worker.select_source(self.sources.currentIndex()))
         self.worker.start()
 
-    def move_to_bottom_right(self):
-        screen = QApplication.primaryScreen()
-        if not screen:
-            return
-        geo = screen.availableGeometry()
-        x = geo.x() + geo.width() - self.width() - 20
-        y = geo.y() + geo.height() - self.height() - 60
-        self.move(x, y)
+    def set_installing(self, active):
+        self.sources.setEnabled(not active)
+        self.retry.setEnabled(not active)
 
-    def on_done(self):
-        self.close()
-
-    def on_failed(self, msg: str):
-        self.label_stage.setText("❌ 更新錯誤")
-        self.label_detail.setText(msg)
+    def on_failed(self, message):
+        self.label_stage.setText("更新失敗，可切換來源或重試")
+        self.label_detail.setText(message.replace("\n", " "))
+        self.label_detail.setToolTip(message)
         self.progress.setValue(0)
-        QMessageBox.critical(self, "更新失敗", msg)
+
+    def closeEvent(self, event):
+        if self.worker.isRunning():
+            if self.worker.in_install:
+                event.ignore()
+                return
+            self.worker.cancel()
+            event.ignore()
+            self.worker.finished.connect(self.close)
+        else:
+            event.accept()
 
 
 def main():
-    from ui_style import apply_standalone_appearance
-    if len(sys.argv) < 3:
-        # 你原本 Tkinter 這段其實少 import messagebox；這裡改用 Qt 的 MessageBox
-        app = QApplication(sys.argv)
-        apply_standalone_appearance(app)
-        QMessageBox.critical(None, "錯誤", "請提供 zip 下載網址 與 EXE 名稱")
-        sys.exit(1)
-
-    zip_url = sys.argv[1]
-    exe_to_restart = sys.argv[2]
-
+    parser = argparse.ArgumentParser(description="獨立程式更新器（必須驗證 SHA-256）")
+    parser.add_argument("--url", dest="urls", action="append", required=True)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--version", default="")
+    parser.add_argument("--target", default="ItemSearchApp.exe")
+    parser.add_argument("--install-dir", required=True)
+    parser.add_argument("--parent-pid", type=int, default=0)
+    parser.add_argument("--parent-created", type=float, default=0)
+    parser.add_argument("--ready-file", default="")
+    options = parser.parse_args()
+    validate_options(options)
     app = QApplication(sys.argv)
-    apply_standalone_appearance(app)
-    w = UpdaterWindow(zip_url, exe_to_restart)
-    w.show()
+    app.setStyle("Fusion")
+    window = UpdaterWindow(options)
+    window.show()
     sys.exit(app.exec())
 
 
