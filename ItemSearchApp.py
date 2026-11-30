@@ -15250,6 +15250,9 @@ class ItemSearchApp(QWidget):
         # 建立新分頁：傷害計算
         self.custom_calc_tab = QWidget()
         layout = QVBoxLayout(self.custom_calc_tab)
+        margins = layout.contentsMargins()
+        margins.setTop(2)
+        layout.setContentsMargins(margins)
 
         # 多行文字框
         #self.custom_calc_box = QTextEdit()
@@ -15328,7 +15331,9 @@ class ItemSearchApp(QWidget):
         skill_select_layout_top = QHBoxLayout()
         skill_select_layout_top.setContentsMargins(0, 0, 0, 0)
         skill_select_layout_top.setSpacing(6)
-        skill_select_layout_top.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        skill_select_layout_top.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
         skill_select_layout_bottom = QHBoxLayout()
         skill_select_layout_bottom.setContentsMargins(0, 0, 0, 0)
         skill_select_layout_bottom.setSpacing(6)
@@ -15557,10 +15562,14 @@ class ItemSearchApp(QWidget):
         self.skill_formula_input.textChanged.connect(update_weight_fields)
         self._update_skill_weight_fields = update_weight_fields
         update_weight_fields()
-        skill_scroll.setFixedHeight(
-            skill_select_layout_top.sizeHint().height()
-            + skill_scroll.horizontalScrollBar().sizeHint().height()
-        )
+        def update_skill_scroll_height(_minimum=0, maximum=0):
+            scrollbar_height = (
+                skill_scroll.horizontalScrollBar().sizeHint().height() if maximum > 0 else 0
+            )
+            skill_scroll.setFixedHeight(skill_select_layout_top.sizeHint().height() + scrollbar_height)
+
+        skill_scroll.horizontalScrollBar().rangeChanged.connect(update_skill_scroll_height)
+        update_skill_scroll_height(maximum=skill_scroll.horizontalScrollBar().maximum())
         
         # 建立水平區塊
         button_row = QHBoxLayout()
