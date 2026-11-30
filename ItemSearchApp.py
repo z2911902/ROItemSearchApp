@@ -8234,7 +8234,12 @@ class ItemSearchApp(QWidget):
         self.monster_c_matk = str(m["monster_c_matk"])
 
         self.monster_LUK = (m["monster_LUK"])/10#luk計算過來前先*10跳過來再/10以保持int數值。
+        self.monster_luk_input.setText(f"{self.monster_LUK:g}")
 
+
+    def _on_monster_luk_changed(self):
+        self.monster_LUK = int(self.monster_luk_input.text() or 0)
+        self.trigger_total_effect_update()
 
     def open_monster_lookup(self):
         dlg = MonsterLookupDialog(self)
@@ -13102,6 +13107,8 @@ class ItemSearchApp(QWidget):
         self.mdef_input.setText(saved_data.get("mdef", "0"))
         self.mdefc_input.setText(saved_data.get("mdefc", "0"))
         self.mres_input.setText(saved_data.get("mres", "0"))
+        self.monster_luk_input.setText(str(saved_data.get("monster_luk", "0")))
+        self.monster_LUK = int(self.monster_luk_input.text() or 0)
         self.element_lv_input.setText(saved_data.get("element_lv", "1"))
         
         # 🔹 恢復 signal
@@ -13445,6 +13452,7 @@ class ItemSearchApp(QWidget):
             self.monster_LUK = float(monster.get("monster_LUK", 0) or 0) / 10
         except (TypeError, ValueError):
             self.monster_LUK = 0
+        self.monster_luk_input.setText(f"{self.monster_LUK:g}")
 
         # 減傷試算使用 debounce 重算；先清掉上一分頁的文字，避免短暫顯示舊怪物。
         self._last_calc_state = None
@@ -16286,20 +16294,33 @@ class ItemSearchApp(QWidget):
 
         
         skill_select_layout_top = QHBoxLayout()
+        skill_select_layout_top.setContentsMargins(0, 0, 0, 0)
+        skill_select_layout_top.setSpacing(6)
+        skill_select_layout_top.setAlignment(Qt.AlignmentFlag.AlignLeft)
         skill_select_layout_bottom = QHBoxLayout()
+        skill_select_layout_bottom.setContentsMargins(0, 0, 0, 0)
+        skill_select_layout_bottom.setSpacing(6)
+        skill_select_layout_bottom.setAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        def add_skill_field(widget, label):
+            column = QVBoxLayout()
+            column.setSpacing(0)
+            column.addWidget(QLabel(label))
+            column.addWidget(widget)
+            skill_select_layout_top.addLayout(column)
 
         # 技能過濾輸入欄
         self.skill_filter_input = QLineEdit()
         self.skill_filter_input.setPlaceholderText(tr("placeholder.filter_skill"))
         self.skill_filter_input.setFixedWidth(80)
-        skill_select_layout_top.addWidget(self.skill_filter_input)
+        add_skill_field(self.skill_filter_input, "技能過濾")
 
         # 🔹 清空按鈕
         self.clear_filter_button = QPushButton(tr("button.clear"))
         self.clear_filter_button.setFixedWidth(50)
         self.clear_filter_button.setToolTip(tr("tooltip.clear_filter"))
         self.clear_filter_button.clicked.connect(self.skill_filter_input.clear)
-        skill_select_layout_top.addWidget(self.clear_filter_button)
+        add_skill_field(self.clear_filter_button, " ")
 
         # 綁定過濾事件
         self.skill_filter_input.textChanged.connect(filter_skills)
@@ -16389,21 +16410,21 @@ class ItemSearchApp(QWidget):
         self.skill_box.currentIndexChanged.connect(update_skill_formula_display)
 
 
-        skill_select_layout_top.addWidget(self.skill_box)
+        add_skill_field(self.skill_box, "技能")
 
         # 技能等級
         self.skill_LV_input = QLineEdit()
         self.skill_LV_input.setPlaceholderText(tr("placeholder.skill_level"))
         #self.skill_LV_input.setReadOnly(True)
         self.skill_LV_input.setFixedWidth(40)
-        skill_select_layout_top.addWidget(self.skill_LV_input)
+        add_skill_field(self.skill_LV_input, "等級")
 
         # 攻擊屬性
         self.attack_element_box = QComboBox()
         for key in range(0, 10):
             self.attack_element_box.addItem(element_map[key], key)
         self.attack_element_box.setFixedWidth(80)
-        skill_select_layout_top.addWidget(self.attack_element_box)
+        add_skill_field(self.attack_element_box, "攻擊屬性")
         
         # 公式結果欄
         
@@ -16412,40 +16433,67 @@ class ItemSearchApp(QWidget):
         self.skill_hits_input.setText("1")
         self.skill_hits_input.setReadOnly(True)
         self.skill_hits_input.setFixedWidth(120)
-        skill_select_layout_top.addWidget(self.skill_hits_input)
+        add_skill_field(self.skill_hits_input, "傷害次數")
 
 
         # 技能公式欄
         self.skill_formula_input = QLineEdit()
         self.skill_formula_input.setPlaceholderText(tr("placeholder.skill_formula"))
-        self.skill_formula_input.setFixedWidth(480)
-        skill_select_layout_bottom.addWidget(self.skill_formula_input)
+        self.skill_formula_input.setFixedWidth(520)
+        formula_column = QVBoxLayout()
+        formula_column.setSpacing(0)
+        formula_column.addWidget(QLabel("技能公式"))
+        formula_column.addWidget(self.skill_formula_input)
+        skill_select_layout_bottom.addLayout(formula_column)
 
         # 公式結果欄
         self.skill_formula_result_input = QLineEdit()
         self.skill_formula_result_input.setPlaceholderText(tr("placeholder.formula_result"))
         self.skill_formula_result_input.setReadOnly(True)
         self.skill_formula_result_input.setFixedWidth(120)
-        skill_select_layout_bottom.addWidget(self.skill_formula_result_input)
+        result_column = QVBoxLayout()
+        result_column.setSpacing(0)
+        result_column.addWidget(QLabel("技能 %"))
+        result_column.addWidget(self.skill_formula_result_input)
+        skill_select_layout_bottom.addLayout(result_column)
         
 
         
-        layout.insertLayout(0, skill_select_layout_top)
+        skill_row = QWidget()
+        skill_row.setLayout(skill_select_layout_top)
+        skill_scroll = QScrollArea()
+        skill_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        skill_scroll.setWidgetResizable(True)
+        skill_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        skill_scroll.setWidget(skill_row)
+        layout.insertWidget(0, skill_scroll)
         layout.insertLayout(1, skill_select_layout_bottom)
         weight_layout = QHBoxLayout()
+        weight_layout.setContentsMargins(0, 0, 0, 0)
+        weight_layout.setSpacing(6)
+        weight_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        weight_row = QWidget()
+        weight_row.setLayout(weight_layout)
+        skill_select_layout_top.addWidget(weight_row)
         self.skill_weight_inputs = {}
         self.skill_weight_labels = {}
-        for key, label in (("weapon", "武器重量"), ("cart", "手推車重量"), ("shield", "盾牌重量")):
+        weight_columns = {}
+        for key, label in (("weapon", "武器重量"), ("shield", "盾牌重量"), ("cart", "手推車重量")):
             caption = QLabel(label)
             field = QLineEdit("0")
             field.setValidator(QIntValidator(0, 1000000, field))
             field.setFixedWidth(80)
             field.editingFinished.connect(self.trigger_total_effect_update)
-            weight_layout.addWidget(caption)
-            weight_layout.addWidget(field)
+            column_widget = QWidget()
+            column = QVBoxLayout(column_widget)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(0)
+            column.addWidget(caption)
+            column.addWidget(field)
+            weight_layout.addWidget(column_widget)
+            weight_columns[key] = column_widget
             self.skill_weight_labels[key] = caption
             self.skill_weight_inputs[key] = field
-        weight_layout.addStretch()
 
         def update_weight_fields(*_args):
             row = skill_map_all.get(self.skill_box.currentData(), {}) or {}
@@ -16453,18 +16501,34 @@ class ItemSearchApp(QWidget):
                                 if "Calculation" in key and value is not None)
             formulas += " " + self.skill_formula_input.text()
             formulas = _normalize_skill_formula(formulas)
+            visible_weights = 0
             for key, variable in (("weapon", "WeaponWeight"),
                                   ("cart", "CartWeight"),
                                   ("shield", "ShieldWeight")):
                 visible = bool(re.search(r"\b" + variable + r"\b", formulas))
-                self.skill_weight_labels[key].setVisible(visible)
-                self.skill_weight_inputs[key].setVisible(visible)
+                weight_columns[key].setVisible(visible)
+                visible_weights += int(visible)
+            weight_row.setVisible(visible_weights > 0)
+            extra_width = 0 if visible_weights else 80 + skill_select_layout_top.spacing()
+            fields = (
+                (self.skill_filter_input, 80),
+                (self.skill_box, 160),
+                (self.skill_LV_input, 40),
+                (self.attack_element_box, 80),
+                (self.skill_hits_input, 120),
+            )
+            share, remainder = divmod(extra_width, len(fields))
+            for index, (field, base_width) in enumerate(fields):
+                field.setFixedWidth(base_width + share + (index < remainder))
 
         self.skill_box.currentIndexChanged.connect(update_weight_fields)
         self.skill_formula_input.textChanged.connect(update_weight_fields)
         self._update_skill_weight_fields = update_weight_fields
         update_weight_fields()
-        layout.insertLayout(2, weight_layout)
+        skill_scroll.setFixedHeight(
+            skill_select_layout_top.sizeHint().height()
+            + skill_scroll.horizontalScrollBar().sizeHint().height()
+        )
         
         # 建立水平區塊
         button_row = QHBoxLayout()
@@ -16654,6 +16718,15 @@ class ItemSearchApp(QWidget):
         res_layout.addWidget(self.mres_label)
         res_layout.addWidget(self.mres_input)
         target_layout.addLayout(res_layout)
+
+        luk_layout = QVBoxLayout()
+        luk_layout.addWidget(QLabel("怪物 LUK"))
+        self.monster_luk_input = QLineEdit("0")
+        self.monster_luk_input.setFixedWidth(70)
+        self.monster_luk_input.setValidator(QIntValidator(0, 1000000, self.monster_luk_input))
+        self.monster_luk_input.editingFinished.connect(self._on_monster_luk_changed)
+        luk_layout.addWidget(self.monster_luk_input)
+        target_layout.addLayout(luk_layout)
         
         self.def_label.setVisible(False)
         self.def_input.setVisible(False)
@@ -17552,6 +17625,7 @@ class ItemSearchApp(QWidget):
         data["mdef"] = self.mdef_input.text()
         data["mdefc"] = self.mdefc_input.text()
         data["mres"] = self.mres_input.text()
+        data["monster_luk"] = self.monster_luk_input.text()
         data["def"] = self.def_input.text()
         data["defc"] = self.defc_input.text()
         data["res"] = self.res_input.text()

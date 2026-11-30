@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.21.90"
+RO_CORE_VERSION = "v0.21.91"
 
 from dataclasses import dataclass, field
 import ast
@@ -6214,7 +6214,10 @@ def search_stage17_damage_skills(data_dir, job_dict, job_id=0, query="", limit=5
             "name": name,
             "attack_type": (_stage17_text(row.get("attack_type")) or "physical").lower(),
             "default_level": _stage17_int(row.get("Slv"), 1),
-            "formula": _stage17_text(row.get("Calculation")),
+            "formula": stage17_normalize_formula_variables(row.get("Calculation")),
+            "weight_variables": [key for key, variable in (("weapon", "WeaponWeight"), ("cart", "CartWeight"), ("shield", "ShieldWeight"))
+                                 if any(_stage17_re.search(r"\b" + variable + r"\b", stage17_normalize_formula_variables(value))
+                                        for name, value in row.items() if "Calculation" in name)],
             "hits": _stage17_text(row.get("hits")) or "1",
             "element": _stage17_int(row.get("element"), 0),
             "critical_hit": _stage17_number(row.get("Critical_hit"), 0),
