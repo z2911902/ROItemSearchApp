@@ -1,4 +1,12 @@
-﻿import sys
+from rrf_damage_core import split_groupinfo_members, decode_group_member, format_motion_parameter
+from rrf_damage_core import resolve_ground_skill_source
+from rrf_damage_core import ReplaySourceIndex, source_attribution_text
+from rrf_damage_core import matches_replay_source, PENDING_SOURCE_FILTER
+from rrf_damage_core import (
+    _decode_actor_entry11, _decode_actor_name, _decode_move_data, _decode_pos_dir, _i16, _i32, _packet_meta, _u16, _u32, _u8, decode_act3, decode_groundskill, le_int, le_sint,
+    decode_skill2 as _shared_decode_skill2,
+)
+import sys
 import bisect
 import colorsys
 import csv
@@ -513,82 +521,24 @@ def extract_hex_from_block(block: str, size: int):
 # ============================================================
 # 工具：Little-endian 解碼
 # ============================================================
-def le_int(bs):
-    if not bs:
-        return 0
-    return int("".join(reversed(bs)), 16)
 
 
-def le_sint(bs):
-    """Little-endian signed integer. Empty input returns 0."""
-    if not bs:
-        return 0
-    raw = bytes(int(x, 16) for x in bs)
-    return int.from_bytes(raw, byteorder="little", signed=True)
 
 
-def _u8(h, off, default=0):
-    return int(h[off], 16) if len(h) > off else default
 
 
-def _u16(h, off, default=0):
-    return le_int(h[off:off + 2]) if len(h) >= off + 2 else default
 
 
-def _i16(h, off, default=0):
-    return le_sint(h[off:off + 2]) if len(h) >= off + 2 else default
 
 
-def _u32(h, off, default=0):
-    return le_int(h[off:off + 4]) if len(h) >= off + 4 else default
 
 
-def _i32(h, off, default=0):
-    return le_sint(h[off:off + 4]) if len(h) >= off + 4 else default
 
 
-def _packet_meta(hex_bytes):
-    packet_id = _u16(hex_bytes, 0)
-    return {
-        "packet_id": packet_id,
-        "packet_id_hex": f"0x{packet_id:04X}",
-        "packet_size": len(hex_bytes),
-        "raw_hex": " ".join(hex_bytes),
-    }
 
 
-def _decode_pos_dir(data):
-    """Decode Ragnarok 3-byte packed position/direction."""
-    if len(data) < 3:
-        return {"x": 0, "y": 0, "dir": 0, "raw": " ".join(data)}
-    p0, p1, p2 = (int(x, 16) for x in data[:3])
-    x = (p0 << 2) | (p1 >> 6)
-    y = ((p1 & 0x3F) << 4) | (p2 >> 4)
-    direction = p2 & 0x0F
-    return {"x": x, "y": y, "dir": direction, "raw": " ".join(data[:3])}
 
 
-def _decode_move_data(data):
-    """Decode Ragnarok 6-byte packed from/to movement coordinates."""
-    if len(data) < 6:
-        return {
-            "from_x": 0, "from_y": 0, "to_x": 0, "to_y": 0,
-            "sub_x": 0, "sub_y": 0, "raw": " ".join(data),
-        }
-    p = [int(x, 16) for x in data[:6]]
-    from_x = (p[0] << 2) | (p[1] >> 6)
-    from_y = ((p[1] & 0x3F) << 4) | (p[2] >> 4)
-    to_x = ((p[2] & 0x0F) << 6) | (p[3] >> 2)
-    to_y = ((p[3] & 0x03) << 8) | p[4]
-    return {
-        "from_x": from_x,
-        "from_y": from_y,
-        "to_x": to_x,
-        "to_y": to_y,
-        "sub_x": (p[5] >> 4) & 0x0F,
-        "sub_y": p[5] & 0x0F,
-        "raw": " ".join(data[:6]),
-    }
 
 
 # ============================================================
@@ -1155,120 +1105,9 @@ def parse_act3_blocks(text):
     return results
 
 
-def split_groupinfo_members(hex_bytes):
-    members = []
-    current = []
-
-    for i in range(0, len(hex_bytes), 1):
-        # FB 00 開始新一段資料
-        if i + 1 < len(hex_bytes) and hex_bytes[i] == 'FB' and hex_bytes[i+1] == '00':
-            # 若已有舊資料 → 儲存
-            if current:
-                members.append(current)
-            current = []
-
-        current.append(hex_bytes[i])
-
-    if current:
-        members.append(current)
-
-    return members
     
 
-def decode_act3(hex_bytes):
-    """完整解碼普通攻擊封包 0x02E1 / 0x08C8。"""
-    parsed = _packet_meta(hex_bytes)
-    parsed.update({
-        "skill_id": 0,
-        "skill_name": "普通攻擊",
-        "sid": _u32(hex_bytes, 2),
-        "source_aid": _u32(hex_bytes, 2),
-        "did": _u32(hex_bytes, 6),
-        "target_did": _u32(hex_bytes, 6),
-        "start_time": _u32(hex_bytes, 10),
-        "attack_mt": _i32(hex_bytes, 14),
-        "attacked_mt": _i32(hex_bytes, 18),
-        "damage": _i32(hex_bytes, 22),
-        "level": 1,
-    })
-    # 舊 UI 欄位名稱維持相容，但改為完整 4-byte 值。
-    parsed["skill_delay"] = parsed["attack_mt"]
-    parsed["global_delay"] = parsed["attacked_mt"]
 
-    if len(hex_bytes) >= 34:  # 0x08C8
-        parsed.update({
-            "layout": "0x08C8",
-            "is_sp_damage": _u8(hex_bytes, 26),
-            "hit_count": _i16(hex_bytes, 27),
-            "attack_type": _u8(hex_bytes, 29),
-            "action": _u8(hex_bytes, 29),
-            "damage2": _i32(hex_bytes, 30),
-            "left_damage": _i32(hex_bytes, 30),
-        })
-        consumed = 34
-    elif len(hex_bytes) >= 33:  # 0x02E1
-        parsed.update({
-            "layout": "0x02E1",
-            "is_sp_damage": 0,
-            "hit_count": _i16(hex_bytes, 26),
-            "attack_type": _u8(hex_bytes, 28),
-            "action": _u8(hex_bytes, 28),
-            "damage2": _i32(hex_bytes, 29),
-            "left_damage": _i32(hex_bytes, 29),
-        })
-        consumed = 33
-    else:
-        parsed.update({
-            "layout": "truncated",
-            "is_sp_damage": 0,
-            "hit_count": 1,
-            "attack_type": 0,
-            "action": 0,
-            "damage2": 0,
-            "left_damage": 0,
-        })
-        consumed = len(hex_bytes)
-
-    if parsed["hit_count"] <= 0:
-        parsed["hit_count"] = 1
-    if len(hex_bytes) > consumed:
-        parsed["unparsed_tail_hex"] = " ".join(hex_bytes[consumed:])
-    return parsed
-
-def decode_group_member(member_hex):
-    # SID (23~26 小端序)
-    sid = le_int(member_hex[22:26])
-
-    # 名字 (73~直到第一個 00/控制碼)
-    name_bytes = []
-    i = 72
-    while i < len(member_hex):
-        b = int(member_hex[i], 16)
-        if b < 0x20:
-            break
-        name_bytes.append(b)
-        i += 1
-
-    raw = bytes(name_bytes)
-
-    # 依序嘗試幾種常見編碼
-    name = None
-    for enc in ("big5", "cp950", "utf-8"):
-        try:
-            name = raw.decode(enc)
-            break
-        except Exception:
-            continue
-
-    # 全部失敗就用 big5 + replace，避免完全解不出名字
-    if name is None:
-        name = raw.decode("big5", errors="replace")
-
-    #print(f"[GroupInfo] SID={sid}  Name={name}")
-    return {
-        "sid": sid,
-        "name": name,
-    }
 
     
 def parse_groupinfo(text):
@@ -1311,21 +1150,6 @@ def build_sid_to_name_map(text):
 # 解碼 GROUND SKILL 的 SID
 # ============================================================
 
-def decode_groundskill(hex_bytes):
-    """完整解碼 ZC_NOTIFY_GROUNDSKILL (0x0117, 18 bytes)."""
-    parsed = _packet_meta(hex_bytes)
-    parsed.update({
-        "skill_id": _u16(hex_bytes, 2),
-        "sid": _u32(hex_bytes, 4),       # AID / source id
-        "aid": _u32(hex_bytes, 4),
-        "level": _i16(hex_bytes, 8),
-        "x": _i16(hex_bytes, 10),
-        "y": _i16(hex_bytes, 12),
-        "start_time": _u32(hex_bytes, 14),
-    })
-    if len(hex_bytes) > 18:
-        parsed["unparsed_tail_hex"] = " ".join(hex_bytes[18:])
-    return parsed
 
 # ============================================================
 # 解析變身封包：HEADER_ZC_MSG_STATE_CHANGE3 / HEADER_ZC_MSG_STATE_CHANGE
@@ -2043,32 +1867,7 @@ def parse_skill2_blocks(text: str):
 # ============================================================
 
 def decode_skill2(hex_bytes):
-    """完整解碼 33-byte ZC_NOTIFY_SKILL2 / ZC_NOTIFY_SKILL layout。"""
-    parsed = _packet_meta(hex_bytes)
-    skill_id = _u16(hex_bytes, 2)
-    display_id = skill_display_map.get(skill_id, skill_id)
-    parsed.update({
-        "skill_id": skill_id,
-        "skill_name": skill_name_map.get(display_id, f"ID {display_id}"),
-        "sid": _u32(hex_bytes, 4),
-        "source_aid": _u32(hex_bytes, 4),
-        "did": _u32(hex_bytes, 8),
-        "target_did": _u32(hex_bytes, 8),
-        "start_time": _u32(hex_bytes, 12),
-        "attack_mt": _i32(hex_bytes, 16),
-        "attacked_mt": _i32(hex_bytes, 20),
-        "damage": _i32(hex_bytes, 24),
-        "level": _i16(hex_bytes, 28),
-        "hit_count": _i16(hex_bytes, 30),
-        "action": _u8(hex_bytes, 32),
-        "attack_type": _u8(hex_bytes, 32),
-    })
-    # 舊欄位名稱保留，但不再只取低 1/2 byte。
-    parsed["skill_delay"] = parsed["attack_mt"]
-    parsed["global_delay"] = parsed["attacked_mt"]
-    if len(hex_bytes) > 33:
-        parsed["unparsed_tail_hex"] = " ".join(hex_bytes[33:])
-    return parsed
+    return _shared_decode_skill2(hex_bytes, skill_name_map, skill_display_map)
 
 
 # ============================================================
@@ -2132,20 +1931,8 @@ def merge_with_true_sid(all_packets):
                 GROUND_HISTORY[skill].pop(0)
 
         elif pkt["type"] == "SKILL2":
-            sid = pkt["decoded"]["sid"]
-
-            if sid < 100000:
-                skill = pkt["decoded"]["skill_id"]
-
-                if skill in GROUND_HISTORY:
-                    candidates = [
-                        g for g in GROUND_HISTORY[skill]
-                        if g["time"] <= t
-                    ]
-
-                    if candidates:
-                        true_sid = max(candidates, key=lambda x: x["time"])["sid"]
-                        pkt["decoded"]["sid"] = true_sid
+            decoded = pkt["decoded"]
+            decoded["sid"] = resolve_ground_skill_source(GROUND_HISTORY, decoded["skill_id"], decoded["sid"], t)
 
     # --------------------------
     # 你的原始程式碼結束
@@ -2219,16 +2006,6 @@ MONSTER_NAME_OVERRIDE = {
 _INTERNAL_ACTOR_NAME_RE = re.compile(r"^#?(?:mk|le)_\d+$", re.IGNORECASE)
 
 
-def _decode_actor_name(hex_bytes, start, size):
-    """從 entry packet 的名稱欄位解 cp950，並在 NUL 結束。"""
-    raw = bytes(int(b, 16) for b in hex_bytes[start:size])
-    raw = raw.split(b"\x00", 1)[0]
-    for enc in ("cp950", "big5", "utf-8"):
-        try:
-            return raw.decode(enc).strip()
-        except UnicodeDecodeError:
-            pass
-    return raw.decode("cp950", errors="replace").strip()
 
 
 def sanitize_actor_name(name, allow_internal=False):
@@ -2255,105 +2032,6 @@ def sanitize_actor_name(name, allow_internal=False):
 
 
 
-def _decode_actor_entry11(hex_bytes, size, kind):
-    """完整解碼目前程式使用的 2018+ actor entry layout。"""
-    parsed = _packet_meta(hex_bytes)
-    parsed["declared_size"] = size
-    parsed.update({
-        "object_type": _u8(hex_bytes, 4),
-        "aid": _u32(hex_bytes, 5),
-        "did": _u32(hex_bytes, 5),   # 舊程式把 AID 當作怪物識別 ID，保留相容名稱
-        "gid": _u32(hex_bytes, 9),
-        "speed": _i16(hex_bytes, 13),
-        "body_state": _i16(hex_bytes, 15),
-        "health_state": _i16(hex_bytes, 17),
-        "effect_state": _i32(hex_bytes, 19),
-        "job": _i16(hex_bytes, 23),
-        "head": _u16(hex_bytes, 25),
-        "weapon": _u32(hex_bytes, 27),
-        "shield": _u32(hex_bytes, 31),
-        "accessory": _u16(hex_bytes, 35),
-    })
-
-    if kind == "move":
-        parsed.update({
-            "move_start_time": _u32(hex_bytes, 37),
-            "accessory2": _u16(hex_bytes, 41),
-            "accessory3": _u16(hex_bytes, 43),
-            "head_palette": _i16(hex_bytes, 45),
-            "body_palette": _i16(hex_bytes, 47),
-            "head_dir": _i16(hex_bytes, 49),
-            "robe": _u16(hex_bytes, 51),
-            "guild_id": _u32(hex_bytes, 53),
-            "guild_emblem_ver": _i16(hex_bytes, 57),
-            "honor": _i16(hex_bytes, 59),
-            "virtue": _i32(hex_bytes, 61),
-            "is_pk_mode": _u8(hex_bytes, 65),
-            "sex": _u8(hex_bytes, 66),
-        })
-        movement = _decode_move_data(hex_bytes[67:73])
-        parsed["move_data"] = movement
-        parsed.update({
-            "from_x": movement["from_x"], "from_y": movement["from_y"],
-            "to_x": movement["to_x"], "to_y": movement["to_y"],
-            "move_sub_x": movement["sub_x"], "move_sub_y": movement["sub_y"],
-            "x_size": _u8(hex_bytes, 73),
-            "y_size": _u8(hex_bytes, 74),
-            "level": _i16(hex_bytes, 75),
-            "font": _i16(hex_bytes, 77),
-            "max_hp": _i32(hex_bytes, 79),
-            "hp": _i32(hex_bytes, 83),
-            "is_boss": _u8(hex_bytes, 87),
-            "body": _u16(hex_bytes, 88),
-        })
-        name_start = 90
-    else:
-        parsed.update({
-            "accessory2": _u16(hex_bytes, 37),
-            "accessory3": _u16(hex_bytes, 39),
-            "head_palette": _i16(hex_bytes, 41),
-            "body_palette": _i16(hex_bytes, 43),
-            "head_dir": _i16(hex_bytes, 45),
-            "robe": _u16(hex_bytes, 47),
-            "guild_id": _u32(hex_bytes, 49),
-            "guild_emblem_ver": _i16(hex_bytes, 53),
-            "honor": _i16(hex_bytes, 55),
-            "virtue": _i32(hex_bytes, 57),
-            "is_pk_mode": _u8(hex_bytes, 61),
-            "sex": _u8(hex_bytes, 62),
-        })
-        pos = _decode_pos_dir(hex_bytes[63:66])
-        parsed["pos_dir"] = pos
-        parsed.update({
-            "x": pos["x"], "y": pos["y"], "dir": pos["dir"],
-            "x_size": _u8(hex_bytes, 66),
-            "y_size": _u8(hex_bytes, 67),
-        })
-        if kind == "stand":
-            parsed["state"] = _u8(hex_bytes, 68)
-            parsed.update({
-                "level": _i16(hex_bytes, 69),
-                "font": _i16(hex_bytes, 71),
-                "max_hp": _i32(hex_bytes, 73),
-                "hp": _i32(hex_bytes, 77),
-                "is_boss": _u8(hex_bytes, 81),
-                "body": _u16(hex_bytes, 82),
-            })
-            name_start = 84
-        else:  # new/spawn
-            parsed.update({
-                "level": _i16(hex_bytes, 68),
-                "font": _i16(hex_bytes, 70),
-                "max_hp": _i32(hex_bytes, 72),
-                "hp": _i32(hex_bytes, 76),
-                "is_boss": _u8(hex_bytes, 80),
-                "body": _u16(hex_bytes, 81),
-            })
-            name_start = 83
-
-    parsed["name"] = _decode_actor_name(hex_bytes, name_start, size)
-    parsed["name_raw_hex"] = " ".join(hex_bytes[name_start:size])
-    return parsed
 
 
 def decode_moveentry11(hex_bytes, size):
@@ -4915,6 +4593,12 @@ class MainUI(QWidget):
         self.did_filter.currentIndexChanged.connect(self.apply_did_filter)
         interval_layout.addWidget(self.did_filter)
 
+        self.zero_damage_display_checkbox = QCheckBox("顯示 0 傷害")
+        self.zero_damage_display_checkbox.setChecked(self.show_zero_damage_checkbox.isChecked())
+        self.zero_damage_display_checkbox.toggled.connect(self.show_zero_damage_checkbox.setChecked)
+        self.show_zero_damage_checkbox.toggled.connect(self.zero_damage_display_checkbox.setChecked)
+        interval_layout.addWidget(self.zero_damage_display_checkbox)
+
         # 狀態勾選只改變「顯示」，不重新解析 RRF，也不影響死亡/掉落內部統計資料。
         self.show_status_history_checkbox.stateChanged.connect(self.on_status_display_changed)
         self.show_zero_damage_checkbox.stateChanged.connect(self.on_zero_damage_display_changed)
@@ -5149,8 +4833,14 @@ class MainUI(QWidget):
         self.table_raw.setColumnCount(9)
         self.table_raw.setHorizontalHeaderLabels([
             "時間戳", "技能名稱", "攻方ID", "受方ID",
-            "傷害", "等級", "次數", "來源延遲", "目標延遲"
+            "傷害", "等級", "次數", "攻擊動作參數", "受擊動作參數"
         ])
+        self.table_raw.horizontalHeaderItem(7).setToolTip(
+            "傷害封包 attackMT 原值。一般時間值以毫秒表示；-1 顯示為 0，其餘負值保留封包原值。實際連續攻擊間隔請依時間戳計算。"
+        )
+        self.table_raw.horizontalHeaderItem(8).setToolTip(
+            "傷害封包 attackedMT 原值。一般時間值以毫秒表示；封包原值 -1（0xFFFFFFFF）顯示為 0。實際行動限制仍取決於遊戲狀態。"
+        )
         raw_history_layout.addWidget(self.table_raw, 1)
 
         self.tabs.addTab(self.raw_history_tab, "傷害歷程")
@@ -5480,17 +5170,8 @@ class MainUI(QWidget):
                     self.ground_history[skill].pop(0)
 
             elif pkt["type"] == "SKILL2":
-                sid = pkt["decoded"]["sid"]
-
-                if sid < 100000:
-                    skill = pkt["decoded"]["skill_id"]
-                    candidates = [
-                        g for g in self.ground_history.get(skill, [])
-                        if g["time"] <= t
-                    ]
-                    if candidates:
-                        true_sid = max(candidates, key=lambda x: x["time"])["sid"]
-                        pkt["decoded"]["sid"] = true_sid
+                decoded = pkt["decoded"]
+                decoded["sid"] = resolve_ground_skill_source(self.ground_history, decoded["skill_id"], decoded["sid"], t)
 
         return new_packets
 
@@ -6423,6 +6104,7 @@ class MainUI(QWidget):
             return
 
         mode = delta.mode
+        source_index = ReplaySourceIndex(delta.snapshot) if delta.snapshot is not None else None
         # raw 階段完成；沿用 start_worker() 的總計時，不重新歸零。
         if not hasattr(self, "_parse_stage_meta"):
             self._parse_progress_reset(mode=mode, packet_count=len(delta.packets))
@@ -7265,6 +6947,16 @@ class MainUI(QWidget):
             self.drop_data.sort(key=lambda x: x.get("timestamp", ""))
 
 
+        if source_index is not None:
+            # Revisit earlier damage when a live replay supplies new ownership evidence.
+            for row in self.raw_data:
+                if not row.get("is_damage_event"):
+                    continue
+                source = row.get("raw_source", row.get("source_aid", row.get("sid", 0)))
+                attribution = source_index.resolve(source, row.get("skill_id", 0), timestamp_to_ms(row["timestamp"]))
+                row.update(attribution)
+                row["sid"] = attribution["source"]
+
         self.current_filtered_raw = self.raw_data.copy()
         self.current_drop_data = self.drop_data.copy()
 
@@ -7311,6 +7003,9 @@ class MainUI(QWidget):
             self.sid_filter.blockSignals(True)
             self.sid_filter.clear()
             self.sid_filter.addItem(FILTER_ALL, None)
+            pending_sids = {row.get("sid") for row in self.parsed_data if row.get("source_status") in ("candidate", "unresolved")}
+            if pending_sids:
+                self.sid_filter.addItem("待確認", PENDING_SOURCE_FILTER)
 
             for sid in sid_set:
                 if sid in self.sid_name_map:
@@ -7320,7 +7015,8 @@ class MainUI(QWidget):
                 else:
                     name = "未知攻方"
 
-                self.sid_filter.addItem(f"{name} ({sid})", sid)
+                prefix = "待確認 · " if sid in pending_sids else ""
+                self.sid_filter.addItem(f"{prefix}{name} ({sid})", sid)
 
             if previous_sid_value is not None:
                 index = self.sid_filter.findData(previous_sid_value)
@@ -7683,7 +7379,12 @@ class MainUI(QWidget):
             sid_display = f"{self.did_name_map[sid]}"
         else:
             sid_display = str(sid)
-        self.table_raw.setItem(table_row, 2, QTableWidgetItem(sid_display))
+        if d.get("source_status") in ("candidate", "unresolved"):
+            sid_display += "〔待確認〕"
+        source_item = QTableWidgetItem(sid_display)
+        if d.get("source_method"):
+            source_item.setToolTip(source_attribution_text(d))
+        self.table_raw.setItem(table_row, 2, source_item)
 
         did = d.get("did", 0)
         name = self.lookup_actor_name(did) or str(did)
@@ -7695,8 +7396,8 @@ class MainUI(QWidget):
         self.table_raw.setItem(table_row, 4, QTableWidgetItem(dmg_text))
         self.table_raw.setItem(table_row, 5, QTableWidgetItem(str(d.get("level", 0))))
         self.table_raw.setItem(table_row, 6, QTableWidgetItem(str(d.get("hit_count", 0))))
-        self.table_raw.setItem(table_row, 7, QTableWidgetItem(str(d.get("skill_delay", 0))))
-        self.table_raw.setItem(table_row, 8, QTableWidgetItem(str(d.get("global_delay", 0))))
+        self.table_raw.setItem(table_row, 7, QTableWidgetItem(format_motion_parameter(d.get("attack_mt", d.get("skill_delay", 0)))))
+        self.table_raw.setItem(table_row, 8, QTableWidgetItem(format_motion_parameter(d.get("attacked_mt", d.get("global_delay", 0)))))
 
     def _resize_raw_table_columns(self):
         """完整刷新時才測量欄寬；播放每一 tick 不做 O(rows*cols) 掃描。"""
@@ -7770,11 +7471,8 @@ class MainUI(QWidget):
         if did_value is not None:
             raw_source = [d for d in raw_source if d.get("did") == did_value]
 
-        if sid_value is not None:
-            raw_source = [
-                d for d in raw_source
-                if int(d.get("damage", 0) or 0) <= 0 or d.get("sid") == sid_value
-            ]
+        raw_source = [d for d in raw_source if not d.get("is_damage_event")
+                      or matches_replay_source(d, sid_value, self.show_zero_damage_checkbox.isChecked())]
 
         if self.damage_time_range is not None:
             range_start, range_end = self.damage_time_range
@@ -10464,16 +10162,10 @@ class MainUI(QWidget):
         # 攻方 SID 條件只篩選「實際傷害事件」。
         # 已通過上方顯示開關的狀態事件、能力變動、死亡等 damage=0 歷程事件，
         # 不因為沒有攻方 SID 而被排除。
-        if sid_value is not None:
-            filtered_damage = [
-                d for d in filtered_damage
-                if d.get("sid") == sid_value
-            ]
-            filtered_raw = [
-                d for d in filtered_raw
-                if int(d.get("damage", 0) or 0) <= 0
-                or d.get("sid") == sid_value
-            ]
+        filtered_damage = [d for d in filtered_damage
+                           if matches_replay_source(d, sid_value, self.show_zero_damage_checkbox.isChecked())]
+        filtered_raw = [d for d in filtered_raw if not d.get("is_damage_event")
+                        or matches_replay_source(d, sid_value, self.show_zero_damage_checkbox.isChecked())]
 
         # v1.4：最後疊加圖上圈選的 replay 時間區間。
         # 這裡從 parsed_data/raw_data 的基礎篩選結果重新計算，所以清除圈選即可完整恢復。
