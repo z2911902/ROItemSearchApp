@@ -1562,16 +1562,22 @@ class DamageCalculator(QWidget):
         return item
 
     def refresh_verification(self):
-        self.debug_snapshot = _load_core_debug_raw() or self.debug_snapshot
+        # None 表示目前專案尚無計算資料；不可回退到上一個專案的 snapshot。
+        self.debug_snapshot = _load_core_debug_raw()
         self.verify_tree.clear()
         rows, own_value, core_value = build_independent_start_verification(self.debug_snapshot, self.atktype)
         self._last_verify_rows = rows or []
         if not rows:
-            item = QTreeWidgetItem(["尚未取得 Core 原始取值", "", ""])
-            item.setToolTip(0, "請先讓主程式完成一次 ro_core 傷害計算，再開啟此驗算視窗。")
+            item = QTreeWidgetItem(["無資料", "", "0"])
+            item.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+            item.setToolTip(0, "尚未取得計算歷程資料；請先在主程式執行一次傷害計算。")
             self.verify_tree.addTopLevelItem(item)
-            self.verify_status.setText("未取得 raw inputs")
-            return None, None
+            self.verify_status.setText("無資料（以 0 顯示）")
+            self.start_value.setText("0")
+            self.matk_input.blockSignals(True)
+            self.matk_input.setValue(0)
+            self.matk_input.blockSignals(False)
+            return 0, None
         for row in rows:
             self._append_verify_item(None, row)
 
@@ -1671,7 +1677,7 @@ class DamageCalculator(QWidget):
 
             # 下方傷害流程的起點直接採用 Damage_view 自己驗算出的起始值。
             # 若尚未取得 raw inputs，才退回舊 API 傳入值。
-            val = float(own_value if own_value is not None else self.matk_input.value())
+            val = float(own_value if own_value is not None else 0)
             self.start_value.setText(_fmt_debug(val))
 
             # 物理 ATK%：逐筆讀 raw effect_dict 來源，由 Damage_view 自己加總、再套到上方驗算 ATK。

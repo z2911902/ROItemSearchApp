@@ -1,12 +1,8 @@
 # recompile_service.py
-import os
-import sys
 from pathlib import Path
-from datetime import datetime, timezone
+from git_data_updates import fetch_github_blobs, git_blob_sha
 
-import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import threading
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 class RecompileWorker(QObject):
     finished = Signal(list)          # [(filename, default_checked), ...]
@@ -21,7 +17,7 @@ class RecompileWorker(QObject):
         self.repo = repo
         self.branch = branch
         self._abort = False
-        self._thread_local = threading.local()
+        self.remote_blobs = {}
 
     def abort(self):
         self._abort = True
@@ -34,69 +30,8 @@ class RecompileWorker(QObject):
         except Exception as e:
             self.error.emit(str(e))
 
-    # ===== implementation details =====
-    def _load_env_if_possible(self):
-        try:
-            from dotenv import load_dotenv
-        except ImportError:
-            load_dotenv = None
-        if load_dotenv is None:
-            return
-
-        candidates = [
-            Path.cwd() / ".env",
-            Path(sys.executable).resolve().parent / ".env",
-        ]
-        if "__file__" in globals():
-            candidates.insert(1, Path(__file__).resolve().parent / ".env")
-
-        for p in candidates:
-            if p.is_file():
-                load_dotenv(p, override=False)
-                break
-
-    def _get_github_pat(self) -> str:
-        self._load_env_if_possible()
-        token = os.environ.get("GITHUB_PAT")
-        if not token:
-            raise RuntimeError("找不到 GITHUB_PAT：請設定環境變數或 .env（GITHUB_PAT=...）。")
-        return token
-
-    def _get_session(self) -> requests.Session:
-        if not hasattr(self._thread_local, "session"):
-            self._thread_local.session = requests.Session()
-        return self._thread_local.session
-
-    def _github_file_last_commit_dt(self, session: requests.Session, path: str, token: str, timeout=(3.05, 5)):
-        url = f"https://api.github.com/repos/{self.owner}/{self.repo}/commits"
-        params = {"path": path, "sha": self.branch, "per_page": 1}
-        headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}"}
-
-        r = session.get(url, params=params, headers=headers, timeout=timeout)
-        if r.status_code != 200:
-            return None
-        data = r.json()
-        if not data:
-            return None
-        iso = data[0]["commit"]["committer"]["date"]  # "...Z"
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        return dt.astimezone(timezone.utc)
-
-    def _local_file_mtime_dt(self, full_path: str):
-        if not os.path.exists(full_path):
-            return None
-        ts = os.path.getmtime(full_path)
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
-
-    def _should_check_by_remote_newer(self, local_dt, remote_dt):
-        # 自動勾選代表「本機已有舊檔，可先刪除再由程式重建／下載」。
-        # 本機不存在的檔案無法執行刪除，因此不可自動勾選。
-        if local_dt is None or remote_dt is None:
-            return False
-        return remote_dt > local_dt
-
     def _build_files_to_delete(self):
-        token = self._get_github_pat()
+        self.remote_blobs = fetch_github_blobs(self.owner, self.repo, self.branch)
         total = len(self.items)
         out = [None] * total
         done = 0
@@ -105,20 +40,11 @@ class RecompileWorker(QObject):
             if self._abort:
                 return idx, (filename, False)
 
-            local_path = os.path.join(self.data_folder, filename)
-            local_dt = self._local_file_mtime_dt(local_path)
-
-            # 缺少的檔案後續會由正常資料載入流程處理；刪除畫面只負責
-            # 本機已存在的舊檔，所以仍列出但不自動勾選。
-            if local_dt is None:
-                return idx, (filename, False)
-
-            remote_dt = self._github_file_last_commit_dt(
-                self._get_session(),
-                github_path,
-                token=token,
-            )
-            default_checked = self._should_check_by_remote_newer(local_dt, remote_dt)
+            local_path = Path(self.data_folder, filename)
+            remote_sha = self.remote_blobs.get(github_path)
+            if remote_sha is None:
+                raise RuntimeError(f"GitHub 缺少檔案雜湊：{github_path}")
+            default_checked = not local_path.is_file() or git_blob_sha(local_path) != remote_sha
             return idx, (filename, default_checked)
 
         max_workers = min(6, max(1, total))
@@ -144,7 +70,7 @@ class RecompileWorker(QObject):
 
 def find_outdated_data_files(*, data_folder: str, items: list, owner: str,
                              repo: str, branch: str = "main") -> list:
-    """使用「刪除資料」畫面完全相同的規則掃描過時或缺少的資料檔。"""
+    """Use the update dialog's Blob SHA comparison for changed or missing files."""
     worker = RecompileWorker(data_folder, items, owner, repo, branch)
     return worker._build_files_to_delete()
 
@@ -183,7 +109,7 @@ class RecompileService(QObject):
 
         # pipe signals
         self._worker.progress.connect(self.progress)
-        self._worker.finished.connect(self.finished)
+        self._worker.finished.connect(self._receive_files)
         self._worker.error.connect(self.error)
 
         # cleanup
@@ -192,6 +118,11 @@ class RecompileService(QObject):
 
         self._thread.started.connect(self._worker.run)
         self._thread.start()
+
+    @Slot(list)
+    def _receive_files(self, files):
+        self.remote_blobs = dict(self._worker.remote_blobs)
+        self.finished.emit(files)
 
     @Slot()
     def _cleanup(self):

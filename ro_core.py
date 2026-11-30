@@ -8797,6 +8797,12 @@ def stage19_parse_skill_tree_data(data):
     return result
 
 
+def clear_last_damage_debug_raw():
+    """清除最近一次傷害歷程，避免專案切換後沿用舊輸入。"""
+    global _STAGE17_LAST_DEBUG_RAW
+    _STAGE17_LAST_DEBUG_RAW = None
+
+
 def stage19_parse_skill_treeview_text(lua_text):
     import re
     result = {}

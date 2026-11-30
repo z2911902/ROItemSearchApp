@@ -229,8 +229,11 @@ __marimo__/
 /deploy_backend_nas_github_cloudflare_v9.1_manualpush.py
 /deploy_backend_nas_github_railway_v10.0_manualpush.py
 /data/workspace_session.json
+/data/.pending_data_updates.json
+/data/.pending_data_updates.tmp
 /nas_parallel
 /tests
 /.githooks
 /Sync_ROItemSearchApp_Data_To_NAS.ps1
 /desktop_startup.py
+/ico/ROItemSearchApp.svg

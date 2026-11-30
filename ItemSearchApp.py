@@ -127,6 +127,26 @@ from PySide6.QtWidgets import (
 
 from ui_style import apply_common_widget_styles
 
+
+def _set_windows_app_id():
+    if sys.platform == "win32":
+        import ctypes
+
+        set_app_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        set_app_id.argtypes = [ctypes.c_wchar_p]
+        set_app_id.restype = ctypes.c_long
+        set_app_id("z2911902.ROItemSearchApp.Desktop")
+
+
+def _apply_application_icon(app):
+    # __file__ resolves beside bundled resources in PyInstaller builds, too.
+    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "ico", "ROItemSearchApp.ico")
+    icon = QIcon(icon_path)
+    if not icon.isNull():
+        app.setWindowIcon(icon)
+
+
 # Early launch acknowledgement: display a small Qt window BEFORE importing the
 # heavier application modules, so users can see that the process has started.
 # Keep this block light and avoid touching application data or project files.
@@ -161,7 +181,9 @@ if __name__ == "__main__" and (len(sys.argv) <= 1 or sys.argv[1] != "rrf"):
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass  # Broken config must not prevent the startup indicator.
 
+    _set_windows_app_id()
     _EARLY_STARTUP_APP = QApplication.instance() or QApplication(sys.argv)
+    _apply_application_icon(_EARLY_STARTUP_APP)
 
     # Make the earliest window identical in structure to LoadingDialog.
     # Reuse this instance later so the user sees one continuous progress window.
@@ -213,6 +235,7 @@ from desktop_startup import (
     read_registry_sources, read_skill_table,
 )
 from recompile_service import RecompileService, find_outdated_data_files
+from git_data_updates import queue_online_updates
 from ro_core import (
     # === STAGE 17 DESKTOP CORE DAMAGE PRIMITIVES ===
     stage17_calculate_target_defense_factors as _core_stage17_calculate_target_defense_factors,
@@ -5854,7 +5877,7 @@ class FileSelectionDialog(QDialog):#刪除清單
         self.has_program_update = bool(self.program_update_info.get("available"))
         self.update_mode = update_mode
 
-        self.setWindowTitle(tr("window.delete_files"))
+        self.setWindowTitle("更新資料" if update_mode != "local_only" else tr("window.delete_files"))
         self.resize(500, 500)
 
         self.base_path = base_path
@@ -5863,7 +5886,8 @@ class FileSelectionDialog(QDialog):#刪除清單
 
         layout = QVBoxLayout(self)
 
-        desc_lines = [tr("message.update_file_selection_tip")]
+        desc_lines = (["預設勾選內容與 GitHub 不同或缺少的檔案。下載驗證成功後才會替換原檔。"]
+                      if update_mode != "local_only" else [tr("message.update_file_selection_tip")])
         if self.update_mode == "local_only":
             desc_lines.append(tr(
                 "message.local_mode_update_selection_tip",
@@ -5923,9 +5947,9 @@ class FileSelectionDialog(QDialog):#刪除清單
         if self.has_program_update and not files:
             ok_text = tr("button.update_program")
         elif self.has_program_update:
-            ok_text = tr("button.delete_and_update")
+            ok_text = "更新資料與程式" if update_mode != "local_only" else tr("button.delete_and_update")
         else:
-            ok_text = tr("button.delete")
+            ok_text = "更新資料" if update_mode != "local_only" else tr("button.delete")
 
         ok_btn = QPushButton(ok_text)
         cancel_btn = QPushButton(tr("button.cancel"))
@@ -8025,15 +8049,16 @@ class ItemSearchApp(QWidget):
 
 
     def open_damage_calculator(self):
-        if self.atktype in ("physical"):
-            atk = self.ATK_ALL
-        elif self.atktype in ("d_b"):
+        atktype = getattr(self, "atktype", "physical")
+        if atktype == "physical":
+            atk = getattr(self, "ATK_ALL", 0)
+        elif atktype == "d_b":
             atk = 100
         else:
-            atk = self.MATK_ALL
+            atk = getattr(self, "MATK_ALL", 0)
 
-        steps = self.steps
-        atktype = self.atktype
+        # 空白專案尚未跑過技能計算，尚未建立這些計算結果屬性。
+        steps = getattr(self, "steps", [])
 
         if self._damage_win is None:
             from Damage_view import DamageCalculator
@@ -10278,6 +10303,25 @@ class ItemSearchApp(QWidget):
     def _load_workspace_record(self, record):
         self._history_lock = True
         try:
+            # 歷程快照屬於「最近一次計算」；切換專案後必須重新計算才可使用，
+            # 否則新空專案會誤顯示前一個專案的 ATK/MATK 資料。
+            try:
+                import ro_core
+                clear_debug_raw = getattr(ro_core, "clear_last_damage_debug_raw", None)
+                if callable(clear_debug_raw):
+                    clear_debug_raw()
+            except Exception:
+                pass
+            damage_window = getattr(self, "_damage_win", None)
+            if damage_window is not None:
+                damage_window.debug_snapshot = None
+                # steps/ATK_ALL/MATK_ALL 是上一輪計算輸出；切換後若新專案
+                # 尚無技能計算，歷程視窗必須回到預設倍率，而不能拿舊列表。
+                damage_window.set_data(0, None)
+            self.steps = []
+            self.ATK_ALL = 0
+            self.MATK_ALL = 0
+            self.atktype = "physical"
             self._last_calc_state = None
             self.apply_character_build(CoreCharacterBuild.from_dict(record["data"]))
             self.refresh_skill_list()
@@ -11719,19 +11763,22 @@ class ItemSearchApp(QWidget):
                 return
 
             try:
-                for filename in selected_files:
-                    path = os.path.join(data_folder, filename)
-                    if os.path.exists(path):
-                        os.remove(path)
+                if update_mode == "local_only":
+                    for filename in selected_files:
+                        path = os.path.join(data_folder, filename)
+                        if os.path.exists(path):
+                            os.remove(path)
+                elif selected_files:
+                    queue_online_updates(data_folder, selected_files, svc.remote_blobs)
 
                 if want_program_update:
                     if selected_files:
-                        QMessageBox.information(self, tr("message.title.done"), tr("message.data_deleted_prepare_program_update"))
+                        QMessageBox.information(self, tr("message.title.done"), "資料更新已排程，程式更新後會接續處理。")
                     self.do_update(program_update_info.get("remote_ver"))
                     return
 
                 if selected_files:
-                    QMessageBox.information(self, tr("message.title.done"), tr("message.files_deleted_restart"))
+                    QMessageBox.information(self, tr("message.title.done"), "即將重新啟動並更新資料；線上資料通過雜湊驗證後才會替換原檔。")
                     python = sys.executable
                     os.execl(python, python, *sys.argv)
                 else:
@@ -11751,6 +11798,9 @@ class ItemSearchApp(QWidget):
         svc.error.connect(on_error)
         svc.finished.connect(on_finished)
 
+        if self.get_update_mode() == "local_only":
+            QTimer.singleShot(0, lambda: on_finished([(name, False) for name, _path in items]))
+            return
         svc.start(
             data_folder=data_folder,
             items=items,
@@ -15860,11 +15910,11 @@ class ItemSearchApp(QWidget):
         self.replace_calc_button = QPushButton(tr("button.calculate"))
         self.replace_calc_button.clicked.connect(lambda: (setattr(self, "_last_calc_state", None), self.trigger_total_effect_update()))
         calc_action_row = QHBoxLayout()
-        calc_action_row.addWidget(self.replace_calc_button)
         self.open_rotation_button = QPushButton('開啟多技能連段視窗…')
         self.open_rotation_button.setToolTip('獨立開啟連段時間軸與多技能傷害試算；所有角色、裝備、增傷、減傷選項沿用目前設定。')
         self.open_rotation_button.clicked.connect(self.open_multi_skill_rotation_window)
         calc_action_row.addWidget(self.open_rotation_button)
+        calc_action_row.addWidget(self.replace_calc_button)
         layout.addLayout(calc_action_row)
 
         self.sim_tabs.addTab(self.custom_calc_tab, tr("tab.damage_calculation"))
@@ -18255,7 +18305,7 @@ class DesktopStartupController(QObject):
         # Keep one visible top-level window throughout the handoff.
         window.show()
         self.loading.update_progress("載入完成")
-        self.loading.append_text("載入完成，1 秒後隱藏此視窗。")
+        self.loading.append_text("載入完成")
         self._handoff_timer.start(1000)
         self.window_shown.emit(window)
 
@@ -18301,10 +18351,12 @@ if __name__ == "__main__":
     mp.freeze_support()
 
     # 必須在建立 QApplication 前設定縮放倍率
+    _set_windows_app_id()
     startup_ui_scale = get_startup_ui_scale_factor(sys.argv)
     os.environ["QT_SCALE_FACTOR"] = format_ui_scale_factor(startup_ui_scale)
 
     app = QApplication.instance() or QApplication(sys.argv)
+    _apply_application_icon(app)
     # Never change QComboBox or spinbox values by accidentally scrolling over them.
     # Keep one strong reference for the life of the app; popup lists remain scrollable.
     _wheel_value_guard = PreventWheelValueChanges(app)
