@@ -980,7 +980,8 @@ class MonsterLookupDialog(QDialog):
 
         # -------- UI --------
         self.id_input = QLineEdit()
-        self.id_input.setPlaceholderText("怪物 ID（可以直接手動輸入，保留原本 API 查詢）")
+        self.id_input.setPlaceholderText("選擇怪物或輸入 ID")
+        self.id_input.returnPressed.connect(self.on_query)
 
         # Unified local search: monster IDs, Chinese/English names and map names.
         self.search_input = QLineEdit()
@@ -988,7 +989,7 @@ class MonsterLookupDialog(QDialog):
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self.on_search_text_changed)
         self.search_input.returnPressed.connect(self.on_search_enter)
-        self.btn_reload_navigation = QPushButton("重讀 LUB")
+        self.btn_reload_navigation = QPushButton("更新地圖資料")
         self.btn_reload_navigation.setToolTip("重新讀取 data/navi_map_tw.lub 及 data/navi_mob_tw.lub，不呼叫 API")
         self.btn_reload_navigation.clicked.connect(self.reload_navigation)
         self.navigation_status = QLabel()
@@ -1007,6 +1008,7 @@ class MonsterLookupDialog(QDialog):
         self.search_results.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.search_results.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.search_results.setMinimumHeight(155)
+        self.search_results.setToolTip("單擊選擇怪物或地圖；雙擊怪物可直接查詢詳細資料")
         self.search_results.itemSelectionChanged.connect(self.on_search_result_selected)
         self.search_results.cellDoubleClicked.connect(self.on_search_result_activated)
         self.search_count_label = QLabel("搜尋結果")
@@ -1024,6 +1026,8 @@ class MonsterLookupDialog(QDialog):
         for column in (1, 2, 3, 4):
             self.details_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.details_table.setMinimumHeight(155)
+        self.details_table.setToolTip("單擊怪物可選取；雙擊怪物查詢資料，雙擊地圖查看該地圖的怪物")
+        self.details_table.itemSelectionChanged.connect(self.on_detail_selected)
         self.details_table.cellDoubleClicked.connect(self.on_detail_activated)
 
         self._update_navigation_status()
@@ -1032,10 +1036,16 @@ class MonsterLookupDialog(QDialog):
         self.key_input.setText(load_api_key_from_config())
         self.key_input.setPlaceholderText("API Key")
 
-        self.btn_query = QPushButton("查詢詳細資料（快取／API）")
+        self.btn_query = QPushButton("1. 查詢資料")
+        self.btn_query.setToolTip("先使用本機快取；沒有快取時透過 API 查詢")
         self.btn_query.clicked.connect(self.on_query)
 
-        self.btn_apply = QPushButton("套用")
+        self.btn_apply = QPushButton("2. 套用到主畫面")
+        self.btn_apply.setToolTip("已快取的怪物可直接套用；其他怪物需先查詢資料。")
+        self.btn_apply.setStyleSheet(
+            "QPushButton:disabled { color: #888888; background-color: #393939; "
+            "border: 1px solid #555555; }"
+        )
         self.btn_apply.setEnabled(False)
         self.btn_apply.clicked.connect(self.on_apply)
 
@@ -1104,12 +1114,12 @@ class MonsterLookupDialog(QDialog):
         preset_row.addWidget(self.preset_box, 1)
         preset_row.addWidget(self.btn_refresh_presets)
         form.addRow("已快取怪物", preset_row)
-        form.addRow("怪物 ID", self.id_input)
+        query_row = QHBoxLayout()
+        query_row.addWidget(self.id_input, 1)
+        query_row.addWidget(self.btn_query)
+        query_row.addWidget(self.btn_apply)
+        form.addRow("已選怪物 ID", query_row)
         #form.addRow("API Key", self.key_input)
-
-        btn_row = QHBoxLayout()
-        btn_row.addWidget(self.btn_query)
-        btn_row.addWidget(self.btn_apply)
 
         layout = QVBoxLayout(self)
         # 搜尋欄永遠放在視窗的第一排；快取選單和怪物 ID 緊接在後。
@@ -1118,6 +1128,7 @@ class MonsterLookupDialog(QDialog):
         search_row.addWidget(self.search_input, 1)
         search_row.addWidget(self.btn_reload_navigation)
         layout.addLayout(search_row)
+        layout.addWidget(QLabel("選擇怪物後，已快取可直接按 2；其他怪物請先按 1 查詢"))
         layout.addWidget(self.navigation_status)
         layout.addLayout(form)
 
@@ -1146,8 +1157,6 @@ class MonsterLookupDialog(QDialog):
         detail_layout = QVBoxLayout(detail_panel)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.setSpacing(3)
-        # 查詢／套用仍在導航搜尋與完整資料之間；不佔用圖片的高度。
-        detail_layout.addLayout(btn_row)
         detail_layout.addWidget(self.json_details_heading)
 
         # 右側固定寬度顯示怪物外型；左側完整 JSON 資料可使用剩餘空間。
@@ -1294,7 +1303,8 @@ class MonsterLookupDialog(QDialog):
             return
         kind, key = target
         if kind in ("monster", "cache"):
-            # Single-click reveals LUB spawn maps (when available), not API data.
+            # 選取時同步查詢目標，避免右側顯示新怪物卻仍套用舊資料。
+            self._select_monster_id(int(key))
             self._show_monster_locations(int(key))
         elif kind == "map":
             self._show_map_monsters(str(key))
@@ -1316,9 +1326,13 @@ class MonsterLookupDialog(QDialog):
         monster_id = int(monster_id)
         if monster_id <= 0:
             return
-        if self.id_input.text().strip() != str(monster_id):
-            self.id_input.setText(str(monster_id))
+        self._select_monster_id(monster_id)
         self.on_query()
+
+    def _select_monster_id(self, monster_id: int):
+        """Select a monster without starting a network request."""
+        if monster_id > 0 and self.id_input.text().strip() != str(monster_id):
+            self.id_input.setText(str(monster_id))
 
     def _set_detail_rows(self, entries):
         """Render (name, identifier, level, count, kind, navigation_target)."""
@@ -1374,6 +1388,12 @@ class MonsterLookupDialog(QDialog):
              ("map", entry.map_code))
             for entry in entries
         ])
+
+    def on_detail_selected(self):
+        item = self.details_table.item(self.details_table.currentRow(), 0)
+        target = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if isinstance(target, (list, tuple)) and len(target) == 2 and target[0] in ("monster", "cache"):
+            self._select_monster_id(int(target[1]))
 
     def on_detail_activated(self, row: int, _column: int):
         item = self.details_table.item(row, 0)
@@ -1457,12 +1477,16 @@ class MonsterLookupDialog(QDialog):
         # 切換怪物時改直接更新下方完整 JSON；本機有快取便不呼叫 API。
         cached_payload = read_cached_monster_payload(selected_id) if selected_id is not None else {}
         self._show_monster_json(cached_payload)
-        if cached_payload:
+        if cached_payload and str(cached_payload.get("name") or cached_payload.get("dbname") or "").strip():
+            self._last_data = self._prepare_monster_data(cached_payload, selected_id)
+            self.btn_apply.setEnabled(True)
             self._show_sprite_from_url(cached_payload.get("spriteUrl", ""))
+        else:
+            cached_payload = {}
         local = (self.navigation_index.monsters.get(selected_id)
                  if self.navigation_index is not None and selected_id is not None else None)
         if cached_payload:
-            self.status.setText("已載入本機 JSON 快取，可直接查看完整怪物資料")
+            self.status.setText("已載入本機快取，可直接套用到主畫面")
         elif local is not None:
             self.status.setText("已帶入本機怪物 ID；可查詢 JSON 快取／API 詳細資料")
         elif selected_id is not None:
@@ -1575,10 +1599,29 @@ class MonsterLookupDialog(QDialog):
         self.btn_reload_navigation.setEnabled(True)
         self.btn_query.setEnabled(True)
 
+        parsed = self._prepare_monster_data(data, self._query_monster_id)
+        self._last_data = parsed
+
+        self._show_monster_json(data)
+        # 新下載的 JSON 立即加入快取選單，仍使用原本平面目錄。
+        self.refresh_presets(select_id=parsed["monster_id"])
+        self._show_sprite_from_url(data.get("spriteUrl"))
+        src = "快取" if data.get("_from_cache") else "API"
+        server = parsed["api_server"]
+        if has_chinese_characters(parsed["name"]):
+            self.status.setText(f"查詢完成（{src}｜{server}｜中文名稱）")
+        else:
+            self.status.setText(
+                f"查詢完成（{src}｜{server}），但 API 未提供中文名稱，已保留原始名稱"
+            )
+        self.btn_apply.setEnabled(True)
+
+    def _prepare_monster_data(self, data: dict, monster_id: int) -> dict:
+        """Normalize cached and fetched payloads identically for the main window."""
         parsed = self.parse_monster(data)
         # 部分 API 回應未包含 ID；使用者輸入的 ID 才是這次查詢的對象。
         if not parsed.get("monster_id"):
-            parsed["monster_id"] = self._query_monster_id
+            parsed["monster_id"] = monster_id
         parsed["api_server"] = data.get("_request_server", data.get("region") or MONSTER_API_SERVER)
         parsed["api_language"] = data.get("_request_language", MONSTER_API_LANGUAGE)
         # 此欄位隨專案儲存；再次開啟查詢視窗也能恢復外型預覽。
@@ -1591,21 +1634,7 @@ class MonsterLookupDialog(QDialog):
         full_stats = extract_monster_stats(data)
         if full_stats:
             parsed["monster_stats"] = full_stats
-        self._last_data = parsed
-
-        self._show_monster_json(data)
-        # 新下載的 JSON 立即加入快取選單，仍使用原本平面目錄。
-        self.refresh_presets(select_id=parsed["monster_id"])
-        self._show_sprite_from_url(sprite_url)
-        src = "快取" if data.get("_from_cache") else "API"
-        server = parsed["api_server"]
-        if has_chinese_characters(parsed["name"]):
-            self.status.setText(f"查詢完成（{src}｜{server}｜中文名稱）")
-        else:
-            self.status.setText(
-                f"查詢完成（{src}｜{server}），但 API 未提供中文名稱，已保留原始名稱"
-            )
-        self.btn_apply.setEnabled(True)
+        return parsed
 
     def _clear_sprite(self):
         """查詢目標切換時，立即隱藏舊圖並取消未完成的網路請求。"""

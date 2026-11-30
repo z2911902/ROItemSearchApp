@@ -1,16 +1,13 @@
 import re
 import sys
 import subprocess
-import tkinter as tk
-from tkinter import filedialog
-from tkinter import messagebox
 import os
 import json
 import importlib.util
 import string
 import pandas as pd
 import skill_tree
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 # === PURE PYTHON RRF RAW IMPORT (Core shared) ===
 # RRFReader 維持獨立；raw -> legacy compatibility text 改由 ro_core 統一維護。
@@ -420,23 +417,27 @@ def load_skill_map(filepath=None):
 
 
 
-def run_replay_and_dump():
+def _ensure_qt_app():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv)
+        from ui_style import apply_standalone_appearance
+        apply_standalone_appearance(app)
+    return app
+
+
+def run_replay_and_dump(parent=None):
     """
     選擇 RRF 後直接用 Python rrf_reader 解碼。
     為了保持既有 API，仍回傳 (rrf_path, replay_text)，
     但第二個值現在是「記憶體字串」，不是 temp.txt 路徑。
     """
-    root = tk.Tk()
-    root.withdraw()
-
-    rrf_path = filedialog.askopenfilename(
-        title="選擇 RRF 檔案",
-        filetypes=[("Ragnarok Replay Files", "*.rrf"), ("All Files", "*.*")]
+    app = _ensure_qt_app()
+    parent = parent if parent is not None else app.activeWindow()
+    rrf_path, _ = QFileDialog.getOpenFileName(
+        parent, "選擇 RRF 檔案", "",
+        "Ragnarok Replay Files (*.rrf);;所有檔案 (*)",
     )
-    try:
-        root.destroy()
-    except Exception:
-        pass
 
     if not rrf_path:
         print("使用者取消選擇。")
@@ -453,7 +454,7 @@ def run_replay_and_dump():
     except (RRFError, OSError, ValueError) as e:
         print(f"[rrf to app] RRF 解析失敗：{e}")
         try:
-            QMessageBox.critical(None, "RRF 解析錯誤", str(e))
+            QMessageBox.critical(parent, "RRF 解析錯誤", str(e))
         except Exception:
             pass
         return rrf_path, None
@@ -1233,7 +1234,6 @@ def extract_equip_chunk(filepath, json_data, get_itemname,
 
         # 跳視窗（把全部重複整理成文字）
         try:
-            from tkinter import messagebox
             lines = []
             for eid, places in duplicates.items():
                 #place_text = "\n".join([f" - {cn} G{gn}（{gname}）" for cn, gn, gname in places])
@@ -1247,7 +1247,8 @@ def extract_equip_chunk(filepath, json_data, get_itemname,
                 + "\n若為可雙持武器職業，需自行判斷是否為雙刀/雙手武器。"
             )
 
-            messagebox.showwarning("裝備重複偵測", msg)
+            app = _ensure_qt_app()
+            QMessageBox.warning(app.activeWindow(), "裝備重複偵測", msg)
         except Exception:
             pass
 
@@ -1266,7 +1267,9 @@ def get_job_info(job_dict, job_id):
 
     return None, None
 
-def run_rrf_main(iteminfo_dict=None, sequipment_data=None):
+def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
+    # Retain QApplication throughout import, including subsequent warnings.
+    app = _ensure_qt_app()
     def get_itemname(item_id):
         info = iteminfo_dict.get(item_id)
         if info:
@@ -1277,7 +1280,7 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None):
         json_data = json.load(f)
 
     # 1. 選 RRF → Python raw reader → 記憶體 replay_text
-    rrf_path, replay_text = run_replay_and_dump()
+    rrf_path, replay_text = run_replay_and_dump(parent=parent)
     if not replay_text:
         #input("按 Enter 結束...")
         #exit()

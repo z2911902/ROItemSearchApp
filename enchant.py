@@ -7,7 +7,7 @@ import random
 from PySide6.QtWidgets import (
     QApplication, QWidget, QListWidget, QTableWidget, QVBoxLayout, QHBoxLayout,
     QComboBox, QTableWidgetItem, QLabel, QTabWidget, QMessageBox, QPushButton,
-    QGroupBox, QPlainTextEdit, QHeaderView, QToolTip,
+    QGroupBox, QPlainTextEdit, QHeaderView, QToolTip, QLineEdit,
 )
 from PySide6.QtCore import Qt, QPoint, Signal, QTimer
 from PySide6.QtGui import QCursor, QFontMetrics
@@ -117,14 +117,14 @@ def parse_enchant_list(filename):
 
         # SetReset(true, 80000, 0, {"Silvervine", 3})
         rst = re.search(
-            r"SetReset\((true|false)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*((?:\{.*?\})+))?",
+            r"SetReset\((true|false)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*((?:\{[^}]*\}\s*,?\s*)*))?",
             body,
             re.DOTALL
         )
         if rst:
             enable = rst.group(1) == "true"
             rr = int(rst.group(2))
-            er = int(rst.group(3))
+            zeny = int(rst.group(3))
 
             mats = []
             raw = rst.group(4)
@@ -136,7 +136,8 @@ def parse_enchant_list(filename):
             parsed[tid]["reset"] = {
                 "enable": enable,
                 "reset_rate": rr,
-                "enchant_rate": er,
+                "zeny": zeny,
+                "enchant_rate": zeny,  # 保留既有 API 欄位的相容性
                 "materials": mats,
             }
 
@@ -629,6 +630,10 @@ class EnchantUI(QWidget):
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self._update_random_enchant_button_state)
         right_box.addWidget(self.tabs, 1)
+        self.reset_materials_label = QLabel()
+        self.reset_materials_label.setWordWrap(True)
+        self.reset_materials_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        right_box.addWidget(self.reset_materials_label)
 
         # ==============================
         # 最右側：隨機附魔 LOG
@@ -1401,10 +1406,24 @@ class EnchantUI(QWidget):
     # ==============================
     def load_all_slots_tabs(self, tid):
         self.tabs.clear()
+        self.reset_materials_label.clear()
 
         info = self.parsed.get(tid)
         if not info:
             return
+
+        reset = info.get("reset") or {}
+        if reset.get("enable"):
+            materials = reset.get("materials", [])
+            costs = [f"Zeny {reset['zeny']:,}"] if reset.get("zeny", 0) else []
+            costs.extend(
+                f"{self.resolve_item_name(name)} × {count:,}"
+                for name, count in materials
+            )
+            details = "、".join(costs)
+            self.reset_materials_label.setText(f"重置材料：{details or '無需材料'}")
+        else:
+            self.reset_materials_label.setText("無法重置附魔")
 
         slot_name_map = {
             0: "第一洞",
@@ -1418,11 +1437,21 @@ class EnchantUI(QWidget):
             if not slot_info:
                 continue
 
-            enchants = slot_info.get("enchants", [])
-            perfects = slot_info.get("perfect", [])
-            upgrades = slot_info.get("upgrade", [])
-            perfect_upgrades = slot_info.get("perfect_upgrade", [])
-            random_upgrades = slot_info.get("random_upgrade", [])
+            # Grade does not affect the displayed random enchant; retain distinct rates.
+            enchants = list({(name, rate): (grade, name, rate)
+                             for grade, name, rate in slot_info.get("enchants", [])}.values())
+
+            def unique_entries(entries):
+                unique = []
+                for entry in entries:
+                    if entry not in unique:
+                        unique.append(entry)
+                return unique
+
+            perfects = unique_entries(slot_info.get("perfect", []))
+            upgrades = unique_entries(slot_info.get("upgrade", []))
+            perfect_upgrades = unique_entries(slot_info.get("perfect_upgrade", []))
+            random_upgrades = unique_entries(slot_info.get("random_upgrade", []))
 
             total_rows = (
                 len(enchants) +
@@ -1471,16 +1500,9 @@ class EnchantUI(QWidget):
             row = 0
 
             # --------------------------------------------------
-            # 合併一般附魔：只看名稱 + 機率，不看 Grade
+            # 一般附魔已依名稱及機率去除重複項目。
             # --------------------------------------------------
-            merged = {}  # key = (name, rate) → value = True
-
             for grade, name, rate in enchants:
-            #     key = (name, rate)
-            #     merged[key] = True  # 重複會自動覆蓋
-
-            # # 寫入表格
-            # for (name, rate) in merged.keys():
                 table.setItem(row, 0, QTableWidgetItem("機率附魔"))  # 統一名稱
                 item = QTableWidgetItem(self.resolve_item_name(name))
                 item.setData(Qt.UserRole, {

@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.21.91"
+RO_CORE_VERSION = "v0.21.92"
 
 from dataclasses import dataclass, field
 import ast
@@ -392,6 +392,7 @@ def parse_lub_text(
     *,
     source_name: str = "<memory>",
     verbose: bool = False,
+    progress_callback=None,
 ) -> dict[int, dict[str, Any]]:
     """把 iteminfo 格式的 Lua 文字解析成既有 Desktop dictionary 結構。
 
@@ -405,6 +406,8 @@ def parse_lub_text(
     )
 
     total = len(item_entries)
+    if progress_callback:
+        progress_callback(0, total)
 
     if verbose:
         print(f"📦 開始讀取 {source_name}，共 {total} 筆物品資料。")
@@ -416,6 +419,8 @@ def parse_lub_text(
     file_duplicate_count = 0
 
     for index, (item_id, body) in enumerate(item_entries, start=1):
+        if progress_callback and (index % 1000 == 0 or index == total):
+            progress_callback(index, total)
         try:
             if verbose and (index % 1000 == 0 or index == total):
                 print(f"  → 正在讀取第 {index}/{total} 筆", end="\r")
@@ -543,6 +548,7 @@ def parse_lub_file(
     duplicate_mode: str = "skip",
     *,
     verbose: bool = True,
+    progress_callback=None,
 ) -> dict[int, dict[str, Any]]:
     """讀取並解析 iteminfo 格式檔案。
 
@@ -558,6 +564,7 @@ def parse_lub_file(
         duplicate_mode,
         source_name=os.path.basename(os.fspath(filename)),
         verbose=verbose,
+        progress_callback=progress_callback,
     )
 
 

@@ -1,9 +1,8 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.9.65-261129"
+Version = "v0.10.0-261130"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
-import builtins
 import csv
 import hashlib
 import importlib.util
@@ -22,6 +21,12 @@ from decimal import Decimal, ROUND_HALF_UP
 from math import isfinite
 from pathlib import Path
 from typing import Any, List, Mapping, Sequence
+
+# Startup diagnostics must not abort initialization on legacy Windows consoles.
+if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(errors="backslashreplace")
 
 # Windows / Qt WebEngine GPU compatibility: set BEFORE importing PySide6 or
 # creating QApplication. Chromium shared-image/context-loss errors may otherwise
@@ -57,6 +62,7 @@ from PySide6.QtCore import (
     QUrl,
     Qt,
     Signal,
+    Slot,
 )
 from PySide6.QtGui import (
     QAction,
@@ -167,8 +173,11 @@ if __name__ == "__main__" and (len(sys.argv) <= 1 or sys.argv[1] != "rrf"):
             self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
             layout = QVBoxLayout(self)
             self.label = QLabel("正在載入程式模組...")
+            self.label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.label.setMinimumWidth(0)
             self.text = QPlainTextEdit()
             self.text.setReadOnly(True)
+            self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
             layout.addWidget(self.label)
             layout.addWidget(self.text)
             self.append_text("正在載入程式模組，請稍候...")
@@ -196,14 +205,13 @@ import enchant #載入附魔工具
 import lapine_upgrade #載入 LapineUpgradeBox 附魔工具
 import skill_tree #載入技能樹
 import reform_viewer #載入改造工具
-#from rrf_to_App import run_rrf_main#載入rrf轉換
-from rrf_to_App_raw_v4 import run_rrf_main#載入rrf轉換 (使用rrf_reader轉換)
 from monster_lookup_dialog import MonsterLookupDialog#查詢怪物
-#from RRF_compile_damage_view import MainUI#載入RRF傷害計算器.
-from RRF_compile_damage_view_raw_v4 import MainUI#載入RRF傷害計算器 (使用rrf_reader轉換)
-from Damage_view import DamageCalculator
 #from ro_damage_visualizer import DamageVisualizer  # 中間分頁：本機 GRF 木樁 + RO 傷害數字 (試做品)
-from multi_compare import open_multi_compare_window
+from desktop_startup import (
+    DOWNLOAD_SOURCES, NAVIGATION_FILES, DesktopDataLoader, DownloadSourceSelection,
+    StartupCancelled, build_item_search_index,
+    read_registry_sources, read_skill_table,
+)
 from recompile_service import RecompileService, find_outdated_data_files
 from ro_core import (
     # === STAGE 17 DESKTOP CORE DAMAGE PRIMITIVES ===
@@ -721,44 +729,38 @@ class InitWorker(QThread):
     log_signal = Signal(str)
     progress_signal = Signal(str)
     done_signal = Signal(object)
-    
-    def __init__(self, app_instance=None):
+    error_signal = Signal(str)
+    downloading_signal = Signal(bool)
+
+    def __init__(self, config=None):
         super().__init__()
-        self.app_instance = app_instance  # 接收主程式的物件
+        self.config = dict(config or {})
+        self.download_source = DownloadSourceSelection()
 
     def run(self):
-        original_print = builtins.print
-
-        def custom_print(*args, **kwargs):
+        def log(*args, **kwargs):
             msg = " ".join(str(a) for a in args)
-            end = kwargs.get("end", "\n")
-
-            if end == "\r":
+            if kwargs.get("end", "\n") == "\r":
                 self.progress_signal.emit(msg)
             else:
                 self.log_signal.emit(msg)
-
-            # ✅ 同時即時印出（不等事件迴圈）
-            original_print(*args, **kwargs, flush=True)
-
-
-        builtins.print = custom_print
+                self.progress_signal.emit(msg)
+            print(*args, **kwargs, flush=True)
 
         try:
-            #print("開始載入資料...")
-            data = None
-            if self.app_instance:
-                mode = "online_only"
-                if self.app_instance and hasattr(self.app_instance, "get_update_mode"):
-                    mode = self.app_instance.get_update_mode() or "online_only"
-                data = self.app_instance.dataloading(mode=mode)
-
-            #print("載入完成！")
-            self.done_signal.emit(data) 
-        except Exception as e:
-            print(f"初始化發生錯誤：{e}")
-        finally:
-            builtins.print = original_print
+            data = DesktopDataLoader(
+                get_app_base_dir(), self.config, DataRegistry.sources,
+                log=log, cancelled=self.isInterruptionRequested,
+                download_source=self.download_source,
+                downloading=self.downloading_signal.emit,
+            ).load()
+            if not self.isInterruptionRequested():
+                self.done_signal.emit(data)
+        except StartupCancelled:
+            pass
+        except Exception as exc:
+            log(f"初始化發生錯誤：{exc}")
+            self.error_signal.emit(str(exc))
 
 
 class GoogleTranslateWorker(QThread):
@@ -881,6 +883,29 @@ class GoogleTranslateWorker(QThread):
             self.error_signal.emit(self.item_id, str(exc))
 
 
+def add_download_source_selector(dialog):
+    # The early launch window is reused by the controller after imports finish.
+    if hasattr(dialog, "download_source_combo"):
+        return
+    row = QHBoxLayout()
+    label = QLabel("下載來源")
+    combo = QComboBox()
+    combo.addItem("自動（Page → raw → NAS）", None)
+    for name, base in DOWNLOAD_SOURCES:
+        combo.addItem(name, base)
+    combo.setToolTip(
+        "下載中可隨時切換來源，立即從所選來源重新下載目前檔案；"
+        "後續檔案也使用同一來源。自動模式會依序嘗試 Page、GitHub raw、NAS。"
+    )
+    combo.setEnabled(False)
+    label.setBuddy(combo)
+    row.addWidget(label)
+    row.addWidget(combo, 1)
+    dialog.layout().insertLayout(1, row)
+    dialog.download_source_label = label
+    dialog.download_source_combo = combo
+
+
 class LoadingDialog(QDialog):
     def __init__(self):
         super().__init__()
@@ -896,12 +921,17 @@ class LoadingDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self.label = QLabel(tr("label.loading"))
+        # Long paths/status messages may clip, but must not resize the window.
+        self.label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.label.setMinimumWidth(0)
 
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
+        self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
 
         layout.addWidget(self.label)
         layout.addWidget(self.text)
+        add_download_source_selector(self)
 
     def append_text(self, msg: str):
         self.text.appendPlainText(msg)
@@ -2804,7 +2834,7 @@ class FunctionSyntaxTextEdit(QTextEdit):
         if value_map is None:
             value_map = globals().get(map_name, {})
 
-        # 技能表有時候是在 dataloading() 之後才載入；若 skill_map 還是空，嘗試從 skill_df 補回。
+        # 若編輯期間技能 map 尚未更新，嘗試從已載入的 skill_df 補回。
         if map_name == "skill_map" and not value_map:
             df = globals().get("skill_df")
             try:
@@ -3972,30 +4002,36 @@ class DataRegistry:
 
     @classmethod
     def load(cls, key):
-        info = cls.sources[key]
-        path = info["path"]
-        var_name = info["var_name"]
-
-        try:
-            data = load_python_dict(path, var_name)
-            cls.loaded_data[key] = data
-            print(f"✓ 載入 {key} 成功")
-        except Exception as e:
-            print(f"⚠️ 載入 {key} 失敗，使用預設值：{e}")
-            cls.loaded_data[key] = info["default"]
-
+        snapshot = read_registry_sources(
+            {key: cls.sources[key]}, get_app_base_dir(), strict=False,
+        )
+        target = cls.loaded_data.setdefault(key, {})
+        target.clear()
+        target.update(snapshot[key])
         return cls.loaded_data[key]
+
+    @classmethod
+    def publish(cls, snapshot):
+        # Validate the complete snapshot before touching any live mapping.
+        for key in cls.sources:
+            if not isinstance(snapshot.get(key), dict):
+                raise ValueError(f"外部資料缺少有效的 {key}")
+        for key in cls.sources:
+            # Keep aliases held by the calculator and other windows valid.
+            target = cls.loaded_data.setdefault(key, {})
+            if target is not snapshot[key]:
+                target.clear()
+                target.update(snapshot[key])
 
     @classmethod
     def reload_all(cls):
         print("=== 重新載入所有資料來源 ===")
-
-        for key, info in cls.sources.items():
-            cls.load(key)
-
+        snapshot = read_registry_sources(cls.sources, get_app_base_dir())
+        cls.publish(snapshot)
+        for info in cls.sources.values():
             cb = info["on_reload"]
             if cb and cls.window:
-                cb(cls.window)   # 把 window 實體傳進 callback
+                cb(cls.window)
 
 
  # 註冊 all_skill_entries
@@ -4022,7 +4058,6 @@ DataRegistry.register(
     path="data/job_dict.py",
     var_name="job_4th_hpsp",
     default={},
-    on_reload=lambda win: win.reload_job_list()  # 職業列表更新
 )
 
 DataRegistry.register(
@@ -4031,10 +4066,12 @@ DataRegistry.register(
     var_name="WPASPDdata",
     default={
     0: {0:144}},
-    on_reload=lambda win: win.reload_job_list()  # 職業列表更新
 )
-# 外部py載入清單
-DataRegistry.reload_all()#先讀取所有外部py並設定預設
+# Importing the UI must not read data files. Startup publishes one validated
+# snapshot before creating the widgets; these aliases remain stable on reload.
+DataRegistry.loaded_data = {
+    key: dict(info["default"]) for key, info in DataRegistry.sources.items()
+}
 all_skill_entries = DataRegistry.loaded_data["skills"]# 載入技能效果資料
 job_dict  = DataRegistry.loaded_data["jobs"]#職業job_id
 job_4th_hpsp = DataRegistry.loaded_data["jobHPSP"]#HPSP
@@ -4919,12 +4956,14 @@ def load_skill_map(filepath=None):
         print(f"{filepath} 找不到，保留空白技能列表。")
         return
 
-    skill_df = pd.read_csv(filepath)
-    for column in (name for name in skill_df.columns if "Calculation" in name):
-        skill_df[column] = skill_df[column].map(
-            lambda value: _normalize_skill_formula(value) if isinstance(value, str) else value)
+    publish_skill_table(read_skill_table(filepath))
+    print("技能列表載入成功")
 
-    # === ItemSearchApp 用 ===
+
+def publish_skill_table(frame):
+    """Bind the parsed skill snapshot on the GUI thread."""
+    global skill_df, skill_map, skill_map_all
+    skill_df = frame
     skill_map = dict(zip(skill_df["ID"], skill_df["Name"]))
     skill_map_all = skill_df.set_index("ID").to_dict(orient="index")
 
@@ -4932,12 +4971,6 @@ def load_skill_map(filepath=None):
     skill_tree.skill_id_to_name = dict(zip(skill_df["ID"], skill_df["Name"]))
     skill_tree.skill_code_to_id = dict(zip(skill_df["Code"], skill_df["ID"]))
     skill_tree.skill_code_to_name = dict(zip(skill_df["Code"], skill_df["Name"]))
-
-
-    print("技能列表載入成功")
-
-
-load_skill_map() #讀取SKILL列表
 
 
 def update_skill_delay_labels(#技能延遲標籤更新
@@ -5109,7 +5142,7 @@ ZIP_URL_TEMPLATE = (#使用https://download.githubcdn.com/?url= 代理
 )
 
 
-def build_data_update_items(include_kro=False):
+def build_data_update_items(include_kro=False, update_mode="online_only"):
     """「刪除資料」畫面與更新公告共用的資料檔檢查清單。"""
     items = [
         ("EquipmentProperties.lua", "data/EquipmentProperties.lua"),
@@ -5120,6 +5153,10 @@ def build_data_update_items(include_kro=False):
         ("stateiconinfo.lua", "data/stateiconinfo.lua"),
         ("EFSTIDs.lua", "data/EFSTIDs.lua"),
         ("lapineupgradebox.lub", "data/lapineupgradebox.lub"),
+    ]
+    if update_mode == "local_only":
+        items.extend((filename, f"data/{filename}") for filename in NAVIGATION_FILES)
+    items.extend([
         ("User_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
         ("User_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
         ("skill_tree.yml", "data/skill_tree.yml"),
@@ -5130,7 +5167,7 @@ def build_data_update_items(include_kro=False):
         ("job_dict.py", "data/job_dict.py"),
         ("EnchantName.lua", "data/EnchantName.lua"),
         ("lapine_random_options.json", "data/lapine_random_options.json"),
-    ]
+    ])
     if include_kro:
         items.extend([
             ("KRO_itemInfo_true.lua", "data/KRO_itemInfo_true.lua"),
@@ -5139,7 +5176,7 @@ def build_data_update_items(include_kro=False):
     return items
 
 
-# 本機來源模式的 local_fill_missing() 確實能從 TWRO／GRF 重建的檔案。
+# 本機來源模式的 DesktopDataLoader.fill_local_files() 能從 TWRO／GRF 重建的檔案。
 # 其餘檔案仍顯示於刪除資料清單，但不應由本機模式預設勾選。
 LOCAL_REBUILDABLE_DATA_FILES = frozenset({
     "iteminfo_new.lua",
@@ -5150,6 +5187,7 @@ LOCAL_REBUILDABLE_DATA_FILES = frozenset({
     "stateiconinfo.lua",
     "EFSTIDs.lua",
     "lapineupgradebox.lub",
+    *NAVIGATION_FILES,
 })
 
 
@@ -6678,177 +6716,6 @@ class UISettingsDialog(QDialog):
         return normalize_ui_skin(self.ui_skin_combo.currentData())
 
 
-class InternalDataInspectorDialog(QDialog):
-    """只讀式內部資料查詢視窗。
-
-    目的：讓使用者在 UI 上查看目前載入的 mapping、DataRegistry、技能/裝備狀態與主視窗 snapshot。
-    注意：此視窗刻意不提供 eval / exec，也不允許修改資料，避免把 Debug 工具變成任意程式執行入口。
-    """
-
-    def __init__(self, data_provider, parent=None):
-        super().__init__(parent)
-        self.data_provider = data_provider
-        self.setWindowTitle(tr("window.internal_data_inspector", "內部資料查詢"))
-        self.resize(900, 650)
-
-        layout = QVBoxLayout(self)
-
-        control_row = QHBoxLayout()
-        self.source_combo = QComboBox()
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText(
-            tr("placeholder.internal_data_search", "輸入關鍵字或 key，例如 STR、技能名稱、job id...")
-        )
-
-        self.refresh_button = QPushButton(tr("button.refresh", "重新整理"))
-        self.clear_button = QPushButton(tr("button.clear", "清空"))
-
-        control_row.addWidget(QLabel(tr("label.data_source", "資料來源")))
-        control_row.addWidget(self.source_combo, 1)
-        control_row.addWidget(self.search_input, 2)
-        control_row.addWidget(self.refresh_button)
-        control_row.addWidget(self.clear_button)
-        layout.addLayout(control_row)
-
-        self.result_text = QTextEdit()
-        self.result_text.setReadOnly(True)
-        self.result_text.setLineWrapMode(QTextEdit.NoWrap)
-        layout.addWidget(self.result_text, 1)
-
-        self.status_label = QLabel("")
-        self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(self.status_label)
-
-        self.refresh_button.clicked.connect(self.refresh_sources)
-        self.clear_button.clicked.connect(self.search_input.clear)
-        self.source_combo.currentIndexChanged.connect(self.render_current_source)
-        self.search_input.textChanged.connect(self.render_current_source)
-
-        self.refresh_sources()
-
-    def refresh_sources(self):
-        current = self.source_combo.currentText()
-        try:
-            self.sources = self.data_provider() or {}
-        except Exception as e:
-            self.sources = {tr("label.error", "錯誤"): {"error": str(e)}}
-
-        self.source_combo.blockSignals(True)
-        self.source_combo.clear()
-        self.source_combo.addItems(list(self.sources.keys()))
-        if current:
-            idx = self.source_combo.findText(current)
-            if idx >= 0:
-                self.source_combo.setCurrentIndex(idx)
-        self.source_combo.blockSignals(False)
-        self.render_current_source()
-
-    def render_current_source(self):
-        source_name = self.source_combo.currentText()
-        data = self.sources.get(source_name, {})
-        query = self.search_input.text().strip().lower()
-
-        filtered = self._filter_data(data, query) if query else data
-        safe_data = self._to_json_safe(filtered)
-
-        try:
-            text = json.dumps(safe_data, ensure_ascii=False, indent=2)
-        except Exception:
-            text = str(safe_data)
-
-        self.result_text.setPlainText(text)
-        self.status_label.setText(
-            tr(
-                "label.internal_data_status",
-                "來源：{source}｜查詢：{query}｜結果長度：{length}",
-                source=source_name or "-",
-                query=query or tr("label.none", "無"),
-                length=len(text),
-            )
-        )
-
-    def _filter_data(self, data, query):
-        """保留 key 或 value 文字中包含 query 的節點；巢狀 dict/list 會遞迴搜尋。"""
-        if not query:
-            return data
-
-        if isinstance(data, dict):
-            result = {}
-            for k, v in data.items():
-                key_match = query in str(k).lower()
-                value_match = query in str(v).lower()
-                child = self._filter_data(v, query) if isinstance(v, (dict, list, tuple, set)) else None
-
-                if key_match or value_match:
-                    result[k] = v
-                elif child not in ({}, [], (), set(), None):
-                    result[k] = child
-            return result
-
-        if isinstance(data, (list, tuple, set)):
-            result = []
-            for item in data:
-                item_match = query in str(item).lower()
-                child = self._filter_data(item, query) if isinstance(item, (dict, list, tuple, set)) else None
-
-                if item_match:
-                    result.append(item)
-                elif child not in ({}, [], (), set(), None):
-                    result.append(child)
-            return result
-
-        return data if query in str(data).lower() else None
-
-    def _to_json_safe(self, obj, depth=0, max_depth=8):
-        """把 Qt widget / DataFrame / set 等物件轉成可讀 JSON，並限制深度避免 UI 卡住。"""
-        if depth > max_depth:
-            return "..."
-
-        if obj is None or isinstance(obj, (str, int, float, bool)):
-            return obj
-
-        if isinstance(obj, dict):
-            return {
-                str(k): self._to_json_safe(v, depth + 1, max_depth)
-                for k, v in obj.items()
-            }
-
-        if isinstance(obj, (list, tuple)):
-            return [self._to_json_safe(v, depth + 1, max_depth) for v in obj]
-
-        if isinstance(obj, set):
-            return [self._to_json_safe(v, depth + 1, max_depth) for v in sorted(obj, key=str)]
-
-        if isinstance(obj, pd.DataFrame):
-            return {
-                "type": "DataFrame",
-                "shape": list(obj.shape),
-                "columns": [str(c) for c in obj.columns],
-                "preview": obj.head(100).to_dict(orient="records"),
-            }
-
-        if isinstance(obj, pd.Series):
-            return obj.head(100).to_dict()
-
-        if hasattr(obj, "text") and callable(obj.text):
-            try:
-                return {"type": obj.__class__.__name__, "text": obj.text()}
-            except Exception:
-                pass
-
-        if hasattr(obj, "currentText") and callable(obj.currentText):
-            try:
-                return {
-                    "type": obj.__class__.__name__,
-                    "currentText": obj.currentText(),
-                    "currentData": obj.currentData() if hasattr(obj, "currentData") else None,
-                }
-            except Exception:
-                pass
-
-        return str(obj)
-
-
 class AdaptiveWorkspaceTabBar(QTabBar):
     """工作空間分頁固定字級；空間不足時左右捲動，不縮小專案名稱。"""
 
@@ -7141,116 +7008,6 @@ class ComboPopupWidthFilter(QObject):
 
 
 class ItemSearchApp(QWidget):
-
-    def get_internal_data_snapshot(self):
-        """收集目前 UI 與計算流程常用的只讀狀態，供 Debug 查詢視窗使用。"""
-        snapshot = {
-            "window": {
-                "title": self.windowTitle(),
-                "current_file": getattr(self, "current_file", None),
-                "current_edit_part": getattr(self, "current_edit_part", None),
-            },
-            "input_fields": {},
-            "selected_values": {},
-            "equipment_effects": {
-                "effect_dict_raw": getattr(self, "effect_dict_raw", {}),
-                "base_equip_stats_raw": getattr(self, "base_equip_stats_raw", {}),
-                "total_combined_raw": getattr(self, "total_combined_raw", []),
-            },
-            "skills": {
-                "enabled_skill_levels": enabled_skill_levels,
-                "Use_skill_levels": Use_skill_levels,
-                "current_skill": self.skill_box.currentText() if hasattr(self, "skill_box") else None,
-                "current_skill_id": self.skill_box.currentData() if hasattr(self, "skill_box") else None,
-            },
-            "weapon": {
-                "global_weapon_level_map": global_weapon_level_map,
-                "global_armor_weapon_map": global_armor_weapon_map,
-                "global_armor_level_map": global_armor_level_map,
-                "global_weapon_type_map": global_weapon_type_map,
-                "global_weapon_atk_map": global_weapon_atk_map,
-                "global_weapon_matk_map": global_weapon_matk_map,
-                "slot_item_id_map": slot_item_id_map,
-            },
-        }
-
-        for key, widget in getattr(self, "input_fields", {}).items():
-            try:
-                if hasattr(widget, "text") and callable(widget.text):
-                    snapshot["input_fields"][key] = widget.text()
-                elif hasattr(widget, "currentData") and callable(widget.currentData):
-                    snapshot["input_fields"][key] = {
-                        "currentText": widget.currentText() if hasattr(widget, "currentText") else None,
-                        "currentData": widget.currentData(),
-                    }
-                else:
-                    snapshot["input_fields"][key] = str(widget)
-            except Exception as e:
-                snapshot["input_fields"][key] = f"<讀取失敗: {e}>"
-
-        # 常見下拉/輸入元件：有存在才收集，避免不同版本 UI 造成 AttributeError。
-        for attr in [
-            "name_field", "id_field", "skill_box", "function_selector",
-            "job_combo", "weapon_combo", "monster_name_field"
-        ]:
-            if not hasattr(self, attr):
-                continue
-            widget = getattr(self, attr)
-            try:
-                if hasattr(widget, "currentText"):
-                    snapshot["selected_values"][attr] = {
-                        "currentText": widget.currentText(),
-                        "currentData": widget.currentData() if hasattr(widget, "currentData") else None,
-                    }
-                elif hasattr(widget, "text"):
-                    snapshot["selected_values"][attr] = widget.text()
-                else:
-                    snapshot["selected_values"][attr] = str(widget)
-            except Exception as e:
-                snapshot["selected_values"][attr] = f"<讀取失敗: {e}>"
-
-        return snapshot
-
-    def build_internal_data_sources(self):
-        """Debug Inspector 的資料白名單。不要在這裡加入可執行函式入口。"""
-        return {
-            tr("debug_source.snapshot", "目前狀態 Snapshot"): self.get_internal_data_snapshot(),
-            tr("debug_source.parsed_items", "物品列表"): self.parsed_items,
-            tr("debug_source.equipment_data", "裝備效果"): self.equipment_data,
-            tr("debug_source.data_registry", "料理 輔助技能"): DataRegistry.loaded_data,
-            tr("debug_source.skills", "技能資料 skills"): DataRegistry.loaded_data.get("skills", {}),
-            tr("debug_source.jobs", "職業資料 jobs"): DataRegistry.loaded_data.get("jobs", {}),
-            tr("debug_source.job_hpsp", "職業 HP/SP jobHPSP"): DataRegistry.loaded_data.get("jobHPSP", {}),
-            tr("debug_source.aspd", "攻速資料 ASPD"): DataRegistry.loaded_data.get("ASPD", {}),
-            tr("debug_source.skill_map", "skill_map"): skill_map,
-            tr("debug_source.skill_map_all", "skill_map_all"): skill_map_all,
-            tr("debug_source.skill_df", "skill_df"): skill_df,
-            tr("debug_source.function_defs", "公式 function_defs"): function_defs,
-            tr("debug_source.effect_map", "效果代碼 effect_map"): effect_map,
-            tr("debug_source.element_map", "屬性 element_map"): element_map,
-            tr("debug_source.size_map", "體型 size_map"): size_map,
-            tr("debug_source.race_map", "種族 race_map"): race_map,
-            tr("debug_source.weapon_type_map", "武器類型 weapon_type_map"): weapon_type_map,
-            tr("debug_source.damage_tables", "屬性倍率 damage_tables"): damage_tables,
-            tr("debug_source.refine_parts", "部位 refine_parts"): refine_parts,
-            tr("debug_source.equip_sitetype", "裝備位置 equip_sitetype"): equip_sitetype,
-            tr("debug_source.equipid_mapping", "ROCalculator 裝備轉換 equipid_mapping"): equipid_mapping,
-            tr("debug_source.status_mapping", "ROCalculator 狀態轉換 status_mapping"): status_mapping,
-            tr("debug_source.weapon_mapping", "ROCalculator 武器轉換 weapon_mapping"): weapon_mapping,
-        }
-
-    def open_internal_data_inspector(self):
-        """開啟只讀式內部資料查詢視窗。"""
-        if not hasattr(self, "_internal_data_inspector") or self._internal_data_inspector is None:
-            self._internal_data_inspector = InternalDataInspectorDialog(
-                self.build_internal_data_sources,
-                self,
-            )
-
-        self._internal_data_inspector.refresh_sources()
-        self._internal_data_inspector.show()
-        self._internal_data_inspector.raise_()
-        self._internal_data_inspector.activateWindow()
 
     def _parse_buff_ids(self, raw_buff) -> set[str]:
         """把 buff 轉成 set[str]，支援 '244'、'10,12,244'、['1667','1668']"""
@@ -8259,6 +8016,7 @@ class ItemSearchApp(QWidget):
 
     def open_rrfdamage_view(self):
         if self.rrfdamage_window is None:
+            from RRF_compile_damage_view_raw_v4 import MainUI
             self.rrfdamage_window = MainUI()
 
         self.rrfdamage_window.show()
@@ -8278,6 +8036,7 @@ class ItemSearchApp(QWidget):
         atktype = self.atktype
 
         if self._damage_win is None:
+            from Damage_view import DamageCalculator
             self._damage_win = DamageCalculator(matk=atk, steps=steps, atktype=atktype)
             self._damage_win.setAttribute(Qt.WA_DeleteOnClose, True)
             self._damage_win.destroyed.connect(lambda: setattr(self, "_damage_win", None))
@@ -10138,7 +9897,7 @@ class ItemSearchApp(QWidget):
         """)
         self.layout().insertWidget(0, toolbar)
         self._refresh_next_ui_icons()
-        # v14: 尚未載入 equipment_data / DataRegistry，延後至 on_done 還原。
+        # 等資料綁定完成後，再由 DesktopStartupController 還原配置。
         self._workspace_startup_ready = False
         # 復原歷史採「成功完成一次計算」為交易邊界，不使用時間輪詢。
         # 編輯中的配置仍由工作階段保存，但尚未計算成功前不增加復原步數。
@@ -11238,10 +10997,16 @@ class ItemSearchApp(QWidget):
         })
 
     def update_function_selector(self):
-        self.function_selector.clear()
-        for func_name, spec in function_defs.items():
-            label = spec.get("desc", func_name)  # 顯示用中文描述
-            self.function_selector.addItem(label, func_name)
+        was_blocked = self.function_selector.blockSignals(True)
+        try:
+            self.function_selector.clear()
+            for func_name, spec in function_defs.items():
+                label = spec.get("desc", func_name)
+                self.function_selector.addItem(label, func_name)
+            if self.function_selector.count() > 0:
+                self.function_selector.setCurrentIndex(0)
+        finally:
+            self.function_selector.blockSignals(was_blocked)
 
         # 同步刷新下方語法輸入框的函數補完與 map 參數補完清單
         if hasattr(self, "result_output") and hasattr(self.result_output, "set_function_defs"):
@@ -11249,7 +11014,6 @@ class ItemSearchApp(QWidget):
             self.update_function_autocomplete_maps()
 
         if self.function_selector.count() > 0:
-            self.function_selector.setCurrentIndex(0)
             self.on_function_changed()
 
             
@@ -11618,6 +11382,10 @@ class ItemSearchApp(QWidget):
             "effect_map": effect_map,
         }
         self.skill_search_input.setVisible(False)
+        previous_filter = getattr(self, "_function_skill_filter", None)
+        if previous_filter is not None:
+            self.skill_search_input.textChanged.disconnect(previous_filter)
+            self._function_skill_filter = None
         func_name = self.function_selector.currentData()
         spec = function_defs.get(func_name, {})
         self.param_widgets.clear()
@@ -11704,10 +11472,7 @@ class ItemSearchApp(QWidget):
                             for k, v in all_items:
                                 if keyword in v.lower() or keyword in str(k):
                                     combo.addItem(v, k)
-                        try:
-                            self.skill_search_input.textChanged.disconnect()
-                        except TypeError:
-                            pass
+                        self._function_skill_filter = filter_skill_combo
                         self.skill_search_input.textChanged.connect(filter_skill_combo)
 
                         self.param_widgets.append(combo)
@@ -11883,7 +11648,9 @@ class ItemSearchApp(QWidget):
         data_folder = os.path.join(os.getcwd(), "data")
         program_update_info = program_update_info or {}
 
-        items = build_data_update_items(self.should_load_kro_equipment_data())
+        items = build_data_update_items(
+            self.should_load_kro_equipment_data(), self.get_update_mode(),
+        )
 
         # 建一次 service 重用：放成 self 屬性，避免被 GC
         if not hasattr(self, "_recompile_service"):
@@ -12723,6 +12490,9 @@ class ItemSearchApp(QWidget):
     def trigger_total_effect_update(self, *_):
         """使用者有修改時，只排程重算，不立刻阻塞 UI。"""
 
+        if not getattr(self, "_workspace_startup_ready", False):
+            return
+
         # 完整計算期間，內部 setText/setCurrentIndex 產生的 signal 不再排第二輪。
         if getattr(self, "_calc_running", False):
             return
@@ -12736,8 +12506,10 @@ class ItemSearchApp(QWidget):
 
     def _perform_total_effect_update(self):
         # 背景載入未完成時，不允許計算依賴的 equipment_data 被讀取。
-        if not getattr(self, "_workspace_startup_ready", False) or not hasattr(self, "equipment_data"):
-            return
+        if (not (getattr(self, "_workspace_startup_ready", False)
+                 or getattr(self, "_startup_initializing", False))
+                or not hasattr(self, "equipment_data")):
+            return False
         if getattr(self, "_calc_running", False):
             return
 
@@ -12782,6 +12554,7 @@ class ItemSearchApp(QWidget):
 
             # 只有完整計算順利結束後才提交一次復原歷史。
             self._track_workspace_history()
+            return True
 
         except Exception:
             if hasattr(self, "calc_status_label"):
@@ -13678,6 +13451,7 @@ class ItemSearchApp(QWidget):
 
     def open_multi_compare(self):
         """開啟獨立多裝備比對模組視窗。"""
+        from multi_compare import open_multi_compare_window
         return open_multi_compare_window(self, self._get_multi_compare_context())
 
     def save_compare_base(self):
@@ -13820,744 +13594,6 @@ class ItemSearchApp(QWidget):
         return new_output
 
 
-    def dataloading(self, mode: str = "online_only"):
-        """
-        mode:
-          - "online_only"   : 只用線上來源；但若本地已存在就不下載。缺檔才下載；失敗不回退本地
-          - "local_only"    : 完全不碰網路；若缺檔才走本地解譯
-        需求：專案中已定義 decompile_lub(), parse_lub_file(), self.parse_equipment_blocks()
-        """
-        import os, sys, re, subprocess, time
-        from urllib.request import urlopen, Request
-        from urllib.error import URLError, HTTPError
-
-        self.current_file = None
-        load_kro_data = self.should_load_kro_equipment_data()
-
-        # === 線上來源（已整理好的 Lua） ===
-        ONLINE_ITEMINFO_URL = "https://z2911902.github.io/ROItemSearchApp/data/iteminfo_new.lua"
-        ONLINE_USER_ITEMINFO_URL = "https://z2911902.github.io/ROItemSearchApp/data/USER_iteminfo_new.lua"
-        ONLINE_EQUIP_URL    = "https://z2911902.github.io/ROItemSearchApp/data/EquipmentProperties.lua"
-        ONLINE_User_EQUIP_URL    = "https://z2911902.github.io/ROItemSearchApp/data/USER_EquipmentProperties.lua"
-        ONLINE_KRO_ITEMINFO_URL = "https://z2911902.github.io/ROItemSearchApp/data/KRO_itemInfo_true.lua"
-        ONLINE_KRO_EQUIP_URL = "https://z2911902.github.io/ROItemSearchApp/data/KRO_equipmentproperties.lua"
-        ONLINE_EnchantList_URL = "https://z2911902.github.io/ROItemSearchApp/data/EnchantList.lua"
-        ONLINE_ItemDBNameTbl_URL = "https://z2911902.github.io/ROItemSearchApp/data/ItemDBNameTbl.lua"
-        ONLINE_ItemReformSystem_URL = "https://z2911902.github.io/ROItemSearchApp/data/ItemReformSystem.lua"
-        ONLINE_skill_tree_URL = "https://z2911902.github.io/ROItemSearchApp/data/skill_tree.yml"
-        ONLINE_skilltreeview_URL = "https://z2911902.github.io/ROItemSearchApp/data/skilltreeview.lub"
-        ONLINE_skillneme_URL = "https://z2911902.github.io/ROItemSearchApp/data/skillneme.csv"
-        ONLINE_skillbuff_URL = "https://z2911902.github.io/ROItemSearchApp/data/skillbuff.lua"
-        ONLINE_skill_entries_URL = "https://z2911902.github.io/ROItemSearchApp/data/all_skill_entries.py"
-        ONLINE_job_dict_URL = "https://z2911902.github.io/ROItemSearchApp/data/job_dict.py"
-        ONLINE_EnchantName_URL = "https://z2911902.github.io/ROItemSearchApp/data/EnchantName.lua"
-        ONLINE_stateiconinfo_URL = "https://z2911902.github.io/ROItemSearchApp/data/stateiconinfo.lua"
-        ONLINE_EFSTIDs_URL = "https://z2911902.github.io/ROItemSearchApp/data/EFSTIDs.lua"
-        ONLINE_lapine_random_options_URL = "https://z2911902.github.io/ROItemSearchApp/data/lapine_random_options.json"
-        ONLINE_lapineupgradebox_URL = "https://z2911902.github.io/ROItemSearchApp/data/lapineupgradebox.lub"
-
-        # === 路徑設定 ===
-        if getattr(sys, 'frozen', False):
-            BASE_DIR = os.path.dirname(sys.executable)
-        else:
-            BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-        data_dir = os.path.join(BASE_DIR, "data")
-        os.makedirs(data_dir, exist_ok=True)
-        iteminfo_path      = os.path.join(data_dir, "iteminfo_new.lua")        
-        user_iteminfo_path      = os.path.join(data_dir, "USER_iteminfo_new.lua")
-        kro_iteminfo_path      = os.path.join(data_dir, "KRO_itemInfo_true.lua")
-        equipment_lua_path = os.path.join(data_dir, "EquipmentProperties.lua")
-        user_equipment_lua_path = os.path.join(data_dir, "USER_EquipmentProperties.lua")
-        kro_equipment_lua_path = os.path.join(data_dir, "KRO_equipmentproperties.lua")
-        EnchantList_path  = os.path.join(data_dir, "EnchantList.lua")
-        ItemDBNameTbl_path  = os.path.join(data_dir, "ItemDBNameTbl.lua")
-        ItemReformSystem_path  = os.path.join(data_dir, "ItemReformSystem.lua")
-        skill_tree_path  = os.path.join(data_dir, "skill_tree.yml")
-        skilltreeview_path  = os.path.join(data_dir, "skilltreeview.lub")
-        skillneme_path  = os.path.join(data_dir, "skillneme.csv")        
-        skillbuff_path  = os.path.join(data_dir, "skillbuff.lua")
-        skill_entries_path  = os.path.join(data_dir, "all_skill_entries.py")
-        job_dict_path  = os.path.join(data_dir, "job_dict.py")
-        EnchantName_path  = os.path.join(data_dir, "EnchantName.lua")
-        stateiconinfo_path  = os.path.join(data_dir, "stateiconinfo.lua")
-        EFSTIDs_path  = os.path.join(data_dir, "EFSTIDs.lua")
-        lapine_random_options_path = os.path.join(data_dir, "lapine_random_options.json")
-        lapineupgradebox_path = os.path.join(data_dir, "lapineupgradebox.lub")
-        
-
-        # === 內嵌小工具 ===
-        def _fmt_bytes(n: int) -> str:
-            if n < 1024: return f"{n} B"
-            if n < 1024**2: return f"{n/1024:.1f} KB"
-            if n < 1024**3: return f"{n/1024**2:.2f} MB"
-            return f"{n/1024**3:.2f} GB"
-
-        def _progress_percent_line(done, total, speed_bps):
-            if total and total > 0:
-
-                # 防止伺服器 Content-Length 異常造成 > 100%
-                if done > total:
-                    total = 0
-
-            if total and total > 0:
-                percent = min(done / total * 100.0, 100.0)
-
-                if speed_bps and speed_bps > 0:
-                    eta = max(
-                        int((total - done) / speed_bps),
-                        0
-                    )
-
-                    return (
-                        f"{percent:6.2f}%  "
-                        f"{_fmt_bytes(done)} / {_fmt_bytes(total)}  "
-                        f"{_fmt_bytes(int(speed_bps))}/s  "
-                        f"ETA {eta}s"
-                    )
-
-                return (
-                    f"{percent:6.2f}%  "
-                    f"{_fmt_bytes(done)} / {_fmt_bytes(total)}"
-                )
-
-            else:
-                if speed_bps and speed_bps > 0:
-                    return (
-                        f"📥 {_fmt_bytes(done)}  "
-                        f"{_fmt_bytes(int(speed_bps))}/s"
-                    )
-
-                return f"📥 {_fmt_bytes(done)}"
-
-        def _download_with_progress(url: str, dest_path: str) -> bool:
-            """
-            下載資料：
-            1. 優先從 NAS 下載
-            2. NAS 失敗後改用 GitHub Raw
-            3. GitHub Raw 失敗後改用 GitHub Pages
-            4. connect/read timeout 分開
-            5. 不會因單一來源卡住 30 秒以上
-
-            注意：
-            - GitHub 仍負責既有的「檢查資料是否需要更新」流程。
-            - NAS 只取代實際資料檔的主要下載來源。
-            - NAS 目錄需對應 /data/<filename>。
-            """
-
-            NAS_PREFIX = "https://trwts.dsmynas.com/ROItemSearchApp/"
-            PAGES_PREFIX = "https://z2911902.github.io/ROItemSearchApp/"
-            RAW_PREFIX = (
-                "https://raw.githubusercontent.com/"
-                "z2911902/ROItemSearchApp/main/"
-            )
-
-            # --------------------------------------------
-            # 建立下載來源：NAS -> GitHub Raw -> GitHub Pages
-            # --------------------------------------------
-            sources = []
-
-            if url.startswith(PAGES_PREFIX):
-                relative_path = url[len(PAGES_PREFIX):].lstrip("/")
-
-                nas_url = NAS_PREFIX.rstrip("/") + "/" + relative_path
-                raw_url = RAW_PREFIX + relative_path
-
-                # NAS 為主要下載來源
-                sources.append(("NAS", nas_url))
-
-                # GitHub Raw 為第一備援
-                sources.append(("GitHub Raw", raw_url))
-
-                # GitHub Pages 為第二備援
-                sources.append(("GitHub Pages", url))
-            else:
-                # 非 ROItemSearchApp Pages 的其他網址維持原始行為
-                sources.append(("原始來源", url))
-
-            tmp = dest_path + ".tmp"
-
-            headers = {
-                "User-Agent": "ROItemSearchApp-Updater/1.2",
-                "Accept": "*/*",
-                "Cache-Control": "no-cache",
-            }
-
-            # --------------------------------------------
-            # 依序嘗試不同來源
-            # --------------------------------------------
-            for source_index, (source_name, source_url) in enumerate(
-                sources, start=1
-            ):
-                print(
-                    f"🌐 [{source_index}/{len(sources)}] "
-                    f"嘗試 {source_name}："
-                    f"{os.path.basename(dest_path)}"
-                )
-
-                print(f"🔗 {source_url}")
-
-                try:
-                    # connect timeout = 4 秒
-                    # read timeout = 8 秒
-                    with requests.get(
-                        source_url,
-                        stream=True,
-                        timeout=(4, 8),
-                        headers=headers,
-                    ) as resp:
-
-                        resp.raise_for_status()
-
-                        try:
-                            total = int(
-                                resp.headers.get(
-                                    "Content-Length",
-                                    "0"
-                                )
-                            )
-                        except (TypeError, ValueError):
-                            total = 0
-
-                        done = 0
-                        start = time.monotonic()
-
-                        # 確保上次失敗留下的 tmp 被清掉
-                        try:
-                            if os.path.exists(tmp):
-                                os.remove(tmp)
-                        except OSError:
-                            pass
-
-                        with open(tmp, "wb") as f:
-
-                            for data in resp.iter_content(
-                                chunk_size=16 * 1024
-                            ):
-                                if not data:
-                                    continue
-
-                                f.write(data)
-
-                                done += len(data)
-
-                                elapsed = max(
-                                    time.monotonic() - start,
-                                    0.001,
-                                )
-
-                                speed = done / elapsed
-
-                                line = _progress_percent_line(
-                                    done,
-                                    total,
-                                    speed,
-                                )
-
-                                print(line, end="\r")
-
-                        # --------------------------------
-                        # 空檔案檢查
-                        # --------------------------------
-                        if done <= 0:
-                            raise RuntimeError("下載結果為空檔案")
-
-                        # --------------------------------
-                        # 避免下載到 HTML 錯誤頁
-                        # --------------------------------
-                        try:
-                            with open(tmp, "rb") as tf:
-                                head = (
-                                    tf.read(4096)
-                                    .decode(
-                                        "utf-8",
-                                        errors="ignore",
-                                    )
-                                    .lower()
-                                )
-
-                            if (
-                                "<html" in head
-                                or "<!doctype html" in head
-                            ):
-                                raise RuntimeError(
-                                    "下載內容疑似 HTML 錯誤頁"
-                                )
-
-                        except RuntimeError:
-                            raise
-
-                        except Exception as e:
-                            print(
-                                f"⚠️ 下載內容健檢失敗：{e}"
-                            )
-
-                        # --------------------------------
-                        # 下載成功，正式取代
-                        # --------------------------------
-                        os.replace(tmp, dest_path)
-
-                        print(
-                            f"✅ {source_name} 下載完成："
-                            f"{os.path.relpath(dest_path, BASE_DIR)} "
-                            f"(總計 {_fmt_bytes(done)})"
-                        )
-
-                        return True
-
-                except requests.exceptions.ConnectTimeout:
-                    print(
-                        f"⏱️ {source_name} 連線超時，"
-                        f"切換其他來源..."
-                    )
-
-                except requests.exceptions.ReadTimeout:
-                    print(
-                        f"⏱️ {source_name} 接收資料超時，"
-                        f"切換其他來源..."
-                    )
-
-                except requests.exceptions.ConnectionError as e:
-                    print(
-                        f"⚠️ {source_name} 連線失敗：{e}"
-                    )
-
-                except requests.exceptions.HTTPError as e:
-                    print(
-                        f"❌ {source_name} HTTP 錯誤：{e}"
-                    )
-
-                except requests.exceptions.RequestException as e:
-                    print(
-                        f"⚠️ {source_name} 網路錯誤：{e}"
-                    )
-
-                except Exception as e:
-                    print(
-                        f"❌ {source_name} 下載例外：{e}"
-                    )
-
-                finally:
-                    # 此來源失敗的 tmp 不保留
-                    try:
-                        if os.path.exists(tmp):
-                            os.remove(tmp)
-                    except OSError:
-                        pass
-
-            print(
-                f"❌ 所有下載來源都失敗："
-                f"{os.path.basename(dest_path)}"
-            )
-
-            return False
-
-        def _looks_like_file_quick(path: str) -> bool:
-            """根據副檔名做快速檢查，避免把下載後的 HTML/錯誤當成合法檔案。"""
-            ext = os.path.splitext(path)[1].lower()
-
-            try:
-                with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                    txt = f.read(4096).lower()
-            except:
-                return False
-
-            # --- 檢查是否 HTML（常見錯誤：下載失敗 → 拿到 404 HTML 頁面）---
-            if "<html" in txt or "<!doctype html" in txt:
-                return False
-
-            # --- 不同副檔名分類判斷 ---
-            if ext in (".lua", ".lub"):
-                # Lua / Lub
-                return any(k in txt for k in ("return", "=", "{", "iteminfo", "equipmentproperties"))
-
-            elif ext == ".yml":
-                # YAML
-                return any(c in txt for c in (":", "-", "true", "false"))
-
-            elif ext == ".csv":
-                # CSV
-                return ("," in txt or ";" in txt) and "\n" in txt
-
-            elif ext == ".json":
-                # Lapine 隨機附魔機率表：確認不是錯誤頁，且符合讀取端需要的基本結構。
-                try:
-                    with open(path, "r", encoding="utf-8-sig") as f:
-                        data = json.load(f)
-                    return isinstance(data, dict) and isinstance(data.get("tables"), dict)
-                except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-                    return False
-
-            else:
-                # 未知類型 → 保守返回 True（你可改成 False）
-                return True
-
-        def _try_online_for(targets):
-            """targets: [(url, dest_path), ...]；回傳是否成功至少一個"""
-            updated = False
-            for url, dest in targets:
-                ok = _download_with_progress(url, dest)
-                if ok and not _looks_like_file_quick(dest):
-                    print(f"⚠️ 線上檔案格式或內容不正確：{os.path.basename(dest)}")
-                    try:
-                        os.remove(dest)
-                    except OSError:
-                        pass
-                    ok = False
-                updated = updated or ok
-            return updated
-
-        # === 本地（GRF 解出/反編譯/整理）流程子函式（供回退/重建用） ===
-        GRFCL_EXE    = os.path.join(BASE_DIR, "APP", "GrfCL.exe")
-        GRF_PATH     = r"C:\Program Files (x86)\Gravity\RagnarokOnline\data.grf"
-
-        def extract_lub_from_grf(relative_path: str) -> bool:
-            """從 GRF 解出指定 LUB 檔案。relative_path 必須像：
-               data\\LuaFiles514\\Lua Files\\Enchant\\EnchantList.lub
-            """
-            if not os.path.exists(GRFCL_EXE):
-                print(f"找不到 GrfCL.exe：{GRFCL_EXE}")
-                return False
-
-            print(f"📦 正在從 GRF 解壓：{relative_path}")
-            result = subprocess.run([
-                GRFCL_EXE,
-                "-encoding", "949",
-                "-open", GRF_PATH,
-                "-extractFolder", ".",
-                relative_path,
-                "-exit"
-            ], cwd=BASE_DIR, text=True)
-
-            if result.returncode != 0:
-                print("❌ 解壓失敗：")
-                print(result.stderr)
-                return False
-
-            print("✅ 解壓完成")
-            return True
-
-        def split_local_variables(code: str) -> str:
-            pattern = re.compile(r'^(\s*)local\s+([\w\s,]+?)\s*=\s*([^\n]+)$', re.MULTILINE)
-            def replacer(m):
-                indent, var_str, val_str = m.group(1), m.group(2), m.group(3)
-                vars_ = [v.strip() for v in var_str.split(',')]
-                vals_ = [v.strip() for v in val_str.split(',')]
-                lines = []
-                for i, var in enumerate(vars_):
-                    val = vals_[i] if i < len(vals_) else 'nil'
-                    lines.append(f"{indent}local {var} = {val}")
-                return '\n'.join(lines)
-            return pattern.sub(replacer, code)
-
-        def flatten_array_fields(code: str) -> str:
-            pattern = re.compile(r'^(\s*)(\w+)\s*=\s*\{\s*\n((?:\s*\d+\s*,?\n)+)(\s*)\}', re.MULTILINE)
-            def replacer(m):
-                indent, key, values_block = m.group(1), m.group(2), m.group(3)
-                values = [v.strip().strip(',') for v in values_block.strip().splitlines() if v.strip()]
-                return f"{indent}{key} = {{ {', '.join(values)} }}"
-            return pattern.sub(replacer, code)
-
-        def remove_specific_blocks(code: str, block_names) -> str:
-            for name in block_names:
-                pattern = re.compile(rf'{name}\s*=\s*\{{.*?\n\}}', re.DOTALL)
-                code = pattern.sub('', code)
-            return code
-
-        def clean_lua_format(lua_file: str):
-            with open(lua_file, "r", encoding="utf-8") as f:
-                code = f.read()
-            code = split_local_variables(code)
-            code = flatten_array_fields(code)
-            code = remove_specific_blocks(code, ["SkillGroup", "RefiningBonus", "GradeBonus"])
-            with open(lua_file, "w", encoding="utf-8") as f:
-                f.write(code)
-
-
-        def local_fill_missing():
-            """本地方式補齊缺檔（有就不動）。"""
-
-            # --- iteminfo_new.lub（GrfCL + encoding 65001） ---
-            if not os.path.exists(iteminfo_path):
-                lub_path = r"C:\Program Files (x86)\Gravity\RagnarokOnline\System\iteminfo_new.lub"
-                print(f"⚙️ 反編譯 {lub_path} → {iteminfo_path}")
-                if not decompile_iteminfo_with_grfcl(lub_path, iteminfo_path):
-                    print("❌ 反編譯 iteminfo 失敗")
-                    return False
-            else:
-                print("✅ iteminfo_new.lua 已存在，略過反編譯")
-
-            # --- EquipmentProperties.lub（使用 GrfCL） ---
-            if not os.path.exists(equipment_lua_path):
-                print("📦 解出 EquipmentProperties.lub...")
-                equip_lub_rel = r"data\LuaFiles514\Lua Files\EquipmentProperties\EquipmentProperties.lub"
-                if not extract_lub_from_grf(equip_lub_rel):
-                    print("❌ 解壓 EquipmentProperties.lub 失敗")
-                    return False
-
-                # GRF 解出後實際 LUB 檔案位置
-                equip_lub_src = os.path.join(BASE_DIR, equip_lub_rel)
-
-                print("🧩 使用 GrfCL 反編譯 EquipmentProperties...")
-                if not decompile_lub(equip_lub_src, equipment_lua_path):
-                    print("❌ 反編譯 EquipmentProperties 失敗")
-                    return False
-
-                print("🧹 正在整理 Lua 格式...")
-                clean_lua_format(equipment_lua_path)
-            else:
-                print("✅ EquipmentProperties.lua 已存在")
-
-            # --- EnchantList.lub（使用 GrfCL） ---
-            if not os.path.exists(EnchantList_path):
-                print("📦 解出 EnchantList.lub...")
-                ench_rel = r"data\LuaFiles514\Lua Files\Enchant\EnchantList.lub"
-                if extract_lub_from_grf(ench_rel):
-                    ench_src = os.path.join(BASE_DIR, ench_rel)
-                    print("🧩 使用 GrfCL 反編譯 EnchantList...")
-                    if not decompile_lub(ench_src, EnchantList_path):
-                        print("❌ 反編譯 EnchantList 失敗")
-                        return False
-            else:
-                print("✅ EnchantList.lua 已存在")
-
-            # --- ItemReformSystem.lub（使用 GrfCL） ---
-            if not os.path.exists(ItemReformSystem_path):
-                print("📦 解出 ItemReformSystem.lub...")
-                ench_rel = r"data\LuaFiles514\Lua Files\ItemReform\ItemReformSystem.lub"
-                if extract_lub_from_grf(ench_rel):
-                    ench_src = os.path.join(BASE_DIR, ench_rel)
-                    print("🧩 使用 GrfCL 反編譯 ItemReformSystem...")
-                    if not decompile_lub(ench_src, ItemReformSystem_path):
-                        print("❌ 反編譯 ItemReformSystem 失敗")
-                        return False
-            else:
-                print("✅ ItemReformSystem.lua 已存在")
-
-            # --- ItemDBNameTbl.lub（使用 GrfCL） ---
-            if not os.path.exists(ItemDBNameTbl_path):
-                print("📦 解出 ItemDBNameTbl.lub...")
-                db_rel = r"data\LuaFiles514\Lua Files\ItemDBNameTbl.lub"
-                if extract_lub_from_grf(db_rel):
-                    db_src = os.path.join(BASE_DIR, db_rel)
-                    print("🧩 使用 GrfCL 反編譯 ItemDBNameTbl...")
-                    if not decompile_lub(db_src, ItemDBNameTbl_path):
-                        print("❌ 反編譯 ItemDBNameTbl 失敗")
-                        return False
-            else:
-                print("✅ ItemDBNameTbl.lua 已存在")
-
-            # --- stateiconinfo.lub（使用 GrfCL） ---
-            if not os.path.exists(stateiconinfo_path):
-                print("📦 解出 stateiconinfo.lub...")
-                ench_rel = r"data\LuaFiles514\Lua Files\stateicon\stateiconinfo.lub"
-                if extract_lub_from_grf(ench_rel):
-                    ench_src = os.path.join(BASE_DIR, ench_rel)
-                    print("🧩 使用 GrfCL 反編譯 stateiconinfo...")
-                    if not decompile_lub(ench_src, stateiconinfo_path):
-                        print("❌ 反編譯 stateiconinfo 失敗")
-                        return False
-            else:
-                print("✅ stateiconinfo.lua 已存在")
-
-            # --- EFSTIDs.lub（使用 GrfCL） ---
-            if not os.path.exists(EFSTIDs_path):
-                print("📦 解出 EFSTIDs.lub...")
-                ench_rel = r"data\LuaFiles514\Lua Files\stateicon\EFSTIDs.lub"
-                if extract_lub_from_grf(ench_rel):
-                    ench_src = os.path.join(BASE_DIR, ench_rel)
-                    print("🧩 使用 GrfCL 反編譯 EFSTIDs...")
-                    if not decompile_lub(ench_src, EFSTIDs_path):
-                        print("❌ 反編譯 EFSTIDs 失敗")
-                        return False
-            else:
-                print("✅ EFSTIDs.lua 已存在")
-
-            # --- LapineUpgradeBox.lub（使用 GrfCL） ---
-            if not os.path.exists(lapineupgradebox_path):
-                print("📦 解出 LapineUpgradeBox.lub...")
-                ench_rel = r"data\LuaFiles514\Lua Files\Datainfo\LapineUpgradeBox.lub"
-                if extract_lub_from_grf(ench_rel):
-                    ench_src = os.path.join(BASE_DIR, ench_rel)
-                    print("🧩 使用 GrfCL 反編譯 LapineUpgradeBox...")
-                    if not decompile_lub(ench_src, lapineupgradebox_path):
-                        print("❌ 反編譯 LapineUpgradeBox 失敗")
-                        return False
-            else:
-                print("✅ LapineUpgradeBox.lua 已存在")
-            # --- 全部完成後刪除 GRF 解出來的暫存 LuaFiles514 ---
-            temp_folder = os.path.join(BASE_DIR, "data", "LuaFiles514")
-            if os.path.exists(temp_folder):
-                try:
-                    import shutil
-                    shutil.rmtree(temp_folder)
-                    print(f"🗑️ 已刪除暫存資料夾：{temp_folder}")
-                except Exception as e:
-                    print(f"⚠️ 刪除暫存資料夾失敗：{e}")
-            return True
-
-
-        # === 判斷缺檔 ===
-        miss_item  = not os.path.exists(iteminfo_path)
-        miss_User_item  = not os.path.exists(user_iteminfo_path)
-        miss_equip = not os.path.exists(equipment_lua_path)
-        miss_user_equip = not os.path.exists(user_equipment_lua_path)
-        miss_kro_item = load_kro_data and not os.path.exists(kro_iteminfo_path)
-        miss_kro_equip = load_kro_data and not os.path.exists(kro_equipment_lua_path)
-        miss_EnchantList  = not os.path.exists(EnchantList_path)
-        miss_ItemDBNameTbl  = not os.path.exists(ItemDBNameTbl_path)
-        miss_ItemReformSystem  = not os.path.exists(ItemReformSystem_path)
-        miss_skill_tree  = not os.path.exists(skill_tree_path)
-        miss_skilltreeview  = not os.path.exists(skilltreeview_path)
-        miss_skillneme = not os.path.exists(skillneme_path)
-        miss_skillbuff = not os.path.exists(skillbuff_path)
-        miss_skill_entries = not os.path.exists(skill_entries_path)
-        miss_job_dict = not os.path.exists(job_dict_path)
-        miss_EnchantName = not os.path.exists(EnchantName_path)
-        miss_EFSTIDs = not os.path.exists(EFSTIDs_path)
-        miss_stateiconinfo = not os.path.exists(stateiconinfo_path)
-        miss_lapine_random_options = not os.path.exists(lapine_random_options_path)
-        miss_lapineupgradebox = not os.path.exists(lapineupgradebox_path)
-
-        
-        
-
-
-        # === 模式分流 ===
-        if mode == "local_only":
-            print(f"編譯方式 📖 本機模式")
-            local_required_files = [
-                iteminfo_path,
-                equipment_lua_path,
-                EnchantList_path,
-                ItemDBNameTbl_path,
-                ItemReformSystem_path,
-                EFSTIDs_path,
-                stateiconinfo_path,
-                lapineupgradebox_path,
-            ]
-            if not all(os.path.exists(path) for path in local_required_files):
-                if not local_fill_missing():
-                    print("❌ 本地補齊失敗")
-                    return
-
-            # KRO 檔案不是 TWRO GRF 的本地反編譯來源；啟用時必須已存在。
-            if load_kro_data:
-                kro_required_files = [kro_iteminfo_path, kro_equipment_lua_path]
-                missing_kro_files = [
-                    os.path.basename(path)
-                    for path in kro_required_files
-                    if not os.path.exists(path)
-                ]
-                if missing_kro_files:
-                    print(
-                        "❌ 本機模式缺少 KRO 資料檔："
-                        + "、".join(missing_kro_files)
-                    )
-                    return
-        else:
-            print(f"編譯方式 ☁️ 線上模式")
-            # 只線上：若本地已存在就不下載；只有缺檔才下載。失敗則停止。            
-            targets = []
-            if miss_item:  targets.append((ONLINE_ITEMINFO_URL, iteminfo_path))
-            if miss_User_item:  targets.append((ONLINE_USER_ITEMINFO_URL, user_iteminfo_path))
-            if miss_equip: targets.append((ONLINE_EQUIP_URL,    equipment_lua_path))
-            if miss_user_equip: targets.append((ONLINE_User_EQUIP_URL,    user_equipment_lua_path))
-            if miss_kro_item: targets.append((ONLINE_KRO_ITEMINFO_URL, kro_iteminfo_path))
-            if miss_kro_equip: targets.append((ONLINE_KRO_EQUIP_URL, kro_equipment_lua_path))
-            if miss_EnchantList: targets.append((ONLINE_EnchantList_URL,    EnchantList_path))
-            if miss_ItemDBNameTbl: targets.append((ONLINE_ItemDBNameTbl_URL,    ItemDBNameTbl_path))
-            if miss_ItemReformSystem: targets.append((ONLINE_ItemReformSystem_URL,    ItemReformSystem_path))
-            if miss_skill_tree: targets.append((ONLINE_skill_tree_URL,    skill_tree_path))
-            if miss_skilltreeview: targets.append((ONLINE_skilltreeview_URL,    skilltreeview_path))
-            if miss_skillneme: targets.append((ONLINE_skillneme_URL,    skillneme_path))
-            if miss_skillbuff: targets.append((ONLINE_skillbuff_URL,    skillbuff_path))
-            if miss_skill_entries: targets.append((ONLINE_skill_entries_URL,    skill_entries_path))
-            if miss_job_dict: targets.append((ONLINE_job_dict_URL,    job_dict_path))
-            if miss_EnchantName: targets.append((ONLINE_EnchantName_URL,    EnchantName_path))
-            if miss_EFSTIDs: targets.append((ONLINE_EFSTIDs_URL,    EFSTIDs_path))
-            if miss_stateiconinfo: targets.append((ONLINE_stateiconinfo_URL,    stateiconinfo_path))
-            if miss_lapine_random_options: targets.append((ONLINE_lapine_random_options_URL, lapine_random_options_path))
-            if miss_lapineupgradebox: targets.append((ONLINE_lapineupgradebox_URL, lapineupgradebox_path))
-            
-            if targets:
-                updated = _try_online_for(targets)
-                if updated:
-                    # ⭐⭐⭐ 下載完成 → 強制重新啟動 ⭐⭐⭐
-                    print("🔄 線上資料已更新，重新啟動程式以避免舊快取造成錯誤...")
-
-                    import sys, os
-                    python = sys.executable
-                    os.execv(python, [python] + sys.argv)
-            # 下載後再檢查一次，若仍缺則停止（不回退本地）
-            required_files = [
-                iteminfo_path,
-                user_iteminfo_path,
-                equipment_lua_path,
-                user_equipment_lua_path,
-                EnchantList_path,
-                ItemDBNameTbl_path,
-                skill_tree_path,
-                skilltreeview_path,
-                skillneme_path,
-                skillbuff_path,
-                skill_entries_path,
-                job_dict_path,
-                EnchantName_path,
-                EFSTIDs_path,
-                stateiconinfo_path,
-                lapine_random_options_path,
-                lapineupgradebox_path,
-
-            ]
-            if load_kro_data:
-                required_files.extend([
-                    kro_iteminfo_path,
-                    kro_equipment_lua_path,
-                ])
-            if not all(os.path.exists(path) for path in required_files):
-                print("❌ online_only 模式：仍有檔案缺失，停止")
-                return
-
-        # === 載入（無論來源） ===
-
-        print("📖 載入 TWRO物品列表 ...")
-        self.parsed_items = parse_lub_file(iteminfo_path)
-        print("📖 載入 自訂物品列表 ...")
-        self.parsed_items = parse_lub_file(user_iteminfo_path, existing_items=self.parsed_items,duplicate_mode="overwrite")
-        if load_kro_data:
-            print("📖 載入 KRO物品列表 ...")
-            self.parsed_items = parse_lub_file(
-                kro_iteminfo_path,
-                existing_items=self.parsed_items,
-                duplicate_mode="skip",
-            )
-        print("📖 載入 TWRO物品效果...")
-        with open(equipment_lua_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        self.equipment_data = self.parse_equipment_blocks(content)
-        print("📖 載入 自定義物品效果...")
-        self.load_equipment_incremental(user_equipment_lua_path,overwrite=True) 
-        if load_kro_data:
-            print("📖 載入 KRO物品效果...")
-            self.load_equipment_incremental(
-                kro_equipment_lua_path,
-                overwrite=False,
-                combiitem_id_prefix=1,
-            )
-        print("📖 載入 技能清單...")
-        load_skill_map("data/skillneme.csv") #讀取SKILL列表
-        self.update_function_autocomplete_maps()
-        self.lua_text = load_skill_delay_lua("data/skilldelaylist.lua")#讀取技能延遲
-        self.parsed_items = resolve_name_conflicts(self.parsed_items ,self.equipment_data)#重複物品名稱加上id
-
-        # 物品資料有重新載入時，讓 GUI thread 下一次搜尋重建索引。
-        # 這裡不直接碰 Qt Widget，只做 cache 失效標記。
-        self._item_search_index_signature = None
-        self._last_item_search_text = None
-
-        return self.parsed_items
-
     def rebuild_skill_tab(self):
         """
         依照最新 all_skill_entries 重新生成技能/料理勾選區域
@@ -14575,7 +13611,6 @@ class ItemSearchApp(QWidget):
         self.exclusive_groups.clear()
 
         # 2️⃣ 使用最新資料重建 UI
-        from ItemSearchApp import DataRegistry
         all_skill_entries = DataRegistry.loaded_data["skills"]
 
         for name, data in all_skill_entries.items():
@@ -14729,10 +13764,8 @@ class ItemSearchApp(QWidget):
 
 
     def __init__(self):
-        
-        #self.dataloading()#讀取並載入物品跟裝備能力
-        
         super().__init__()
+        self._startup_initializing = False
         self._skip_close_confirm = False
         self.setWindowTitle(tr("window.main"))
         self.current_edit_part = None  # 用來記錄目前正在編輯的部位名稱
@@ -15924,7 +14957,6 @@ class ItemSearchApp(QWidget):
 
         self.function_selector = QComboBox()
         self.function_selector.setMaximumWidth(200)
-        self.update_function_selector()
 
         self.se_function = QLabel(tr("label.select_function"))
         self.unsync_button2 = QPushButton(tr("button.unlock"))
@@ -16996,6 +16028,9 @@ class ItemSearchApp(QWidget):
         self.update_window_title()
         self.setup_menu()
         self._create_next_quick_toolbar()
+        # A retry can reuse function definitions registered by the first attempt.
+        # Populate only after the selector's dependent widgets all exist.
+        self.update_function_selector()
         # 視窗層快捷鍵：操作與上方復原／重做按鈕相同。
         self._workspace_shortcuts = []
         for sequence, callback in (("Ctrl+Z", self._workspace_undo), ("Ctrl+Y", self._workspace_redo),
@@ -17099,9 +16134,6 @@ class ItemSearchApp(QWidget):
 
         menu_debug = menubar.addMenu(tr("menu.debug"))
 
-        internal_data_action = QAction(tr("menu.internal_data_inspector", "內部資料查詢"), self)
-        internal_data_action.triggered.connect(self.open_internal_data_inspector)
-        menu_debug.addAction(internal_data_action)
         
         Damage_view_action = QAction(tr("menu.damage_history"), self)
         Damage_view_action.triggered.connect(self.open_damage_calculator)
@@ -17694,12 +16726,14 @@ class ItemSearchApp(QWidget):
 
     def open_rrf_and_import(self):
         import subprocess, os, json
+        from rrf_to_App_raw_v4 import run_rrf_main
 
         # 執行 rrf_to_App.py
         #subprocess.run(["python", "rrf_to_App.py"])
         json_path = run_rrf_main(
             iteminfo_dict=self.parsed_items,
             sequipment_data=self.equipment_data,
+            parent=self,
         )
         if not json_path:
             return
@@ -18266,31 +17300,7 @@ class ItemSearchApp(QWidget):
         parsed_items = getattr(self, "parsed_items", {}) or {}
         equipment_data = getattr(self, "equipment_data", {}) or {}
 
-        search_index = []
-        for item_id in sorted(parsed_items):
-            if item_id not in equipment_data:
-                continue
-
-            item = parsed_items[item_id]
-            name = str(item.get("name", ""))
-            description = item.get("description", [])
-
-            if isinstance(description, (list, tuple)):
-                description_text = " ".join(str(x) for x in description)
-            else:
-                description_text = str(description or "")
-
-            searchable_text = " ".join((
-                str(item_id),
-                name,
-                description_text,
-            )).casefold()
-
-            # 顯示文字也一起 cache，搜尋時不要反覆格式化。
-            display_text = f"{item_id} - {name}"
-            search_index.append((item_id, item, searchable_text, display_text))
-
-        self._item_search_index = search_index
+        self._item_search_index = build_item_search_index(parsed_items, equipment_data)
         self._item_search_index_signature = self._item_search_source_signature_value()
         self._last_item_search_text = None
 
@@ -18972,14 +17982,19 @@ def prepare_update_notes_dialog(parent, url, on_finished):
         if not dialog.isVisible():
             return
         # QApplication 作為執行緒 parent，公告提前關閉亦不會銷毀執行中的 QThread。
+        owner = dialog._notes_owner
         include_kro = bool(
-            parent is not None
-            and hasattr(parent, "should_load_kro_equipment_data")
-            and parent.should_load_kro_equipment_data()
+            owner is not None
+            and hasattr(owner, "should_load_kro_equipment_data")
+            and owner.should_load_kro_equipment_data()
         )
         version_worker = UpdateNotesVersionWorker(
             os.path.join(os.getcwd(), "data"),
-            build_data_update_items(include_kro),
+            build_data_update_items(
+                include_kro,
+                owner.get_update_mode() if owner is not None
+                and hasattr(owner, "get_update_mode") else "online_only",
+            ),
             QApplication.instance(),
         )
         version_worker.newer_version.connect(update_notice.show_notice)
@@ -19029,6 +18044,248 @@ class _NextUIWindowVisibilityTrace(QObject):
         return False
 
 
+class StartupWelcomeController(QObject):
+    """Preload the welcome page while application data is loading."""
+
+    def __init__(self, url, parent=None):
+        super().__init__(parent)
+        self.url = url.strip()
+        self.worker = None
+        self.pending = None
+        self.dialog = None
+        self.visible_dialog = None
+        self.window = None
+        self.started = False
+        self.presented = False
+        self.stopped = False
+
+    @Slot()
+    def start(self):
+        if self.started or not self.url or self.stopped:
+            return
+        self.started = True
+        self.worker = UpdateNotesPageCheckWorker(self.url, self)
+        self.worker.page_ready.connect(self._page_ready)
+        self.worker.finished.connect(self._check_finished)
+        self.worker.start()
+
+    @Slot(str)
+    def _page_ready(self, url):
+        if not self.stopped:
+            self.pending = prepare_update_notes_dialog(None, url, self._loaded)
+            if self.window is not None:
+                self.window._startup_pending_notes_dialog = self.pending
+
+    @Slot()
+    def _check_finished(self):
+        if self.worker is not None:
+            self.worker.deleteLater()
+            self.worker = None
+
+    def _loaded(self, dialog):
+        self.pending = None
+        if self.stopped:
+            if dialog is not None:
+                dialog.close()
+            return
+        self.dialog = dialog
+        self._present()
+
+    @Slot(object)
+    def attach_window(self, window):
+        self.window = window
+        window._startup_pending_notes_dialog = self.pending
+        self._present()
+
+    def _present(self):
+        if (self.stopped or self.presented or self.dialog is None
+                or self.window is None or not self.window.isVisible()):
+            return
+        dialog, window = self.dialog, self.window
+        self.dialog = None
+        self.visible_dialog = dialog
+        dialog.destroyed.connect(lambda: setattr(self, "visible_dialog", None))
+        self.presented = True
+        window._startup_pending_notes_dialog = None
+        dialog._notes_owner = window
+        window.winId()
+        dialog.winId()
+        if dialog.windowHandle() is not None and window.windowHandle() is not None:
+            dialog.windowHandle().setTransientParent(window.windowHandle())
+        window._present_update_notes_when_ready(dialog, lambda ready: ready.show())
+
+    @Slot()
+    def shutdown(self):
+        self.stopped = True
+        if self.worker is not None:
+            self.worker.requestInterruption()
+            self.worker.wait()
+        for dialog in (self.pending, self.dialog, self.visible_dialog):
+            if dialog is not None:
+                dialog.close()
+        self.pending = self.dialog = None
+
+
+class DesktopStartupController(QObject):
+    """Own startup threads and perform every widget operation on the GUI thread."""
+    window_ready = Signal(object)
+    window_shown = Signal(object)
+
+    def __init__(self, loading, config, *, worker_factory=InitWorker,
+                 window_factory=ItemSearchApp):
+        super().__init__(loading)
+        self.loading = loading
+        self.config = dict(config)
+        self.worker_factory = worker_factory
+        self.window_factory = window_factory
+        self.worker = None
+        self.window = None
+        self._data = None
+        self._error = None
+        self._cancelled = False
+        self._handoff_timer = QTimer(self)
+        self._handoff_timer.setSingleShot(True)
+        self._handoff_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._handoff_timer.timeout.connect(self._finish_handoff)
+        add_download_source_selector(loading)
+        show_download_source = self.config.get("update_mode", "online_only") != "local_only"
+        loading.download_source_label.setVisible(show_download_source)
+        loading.download_source_combo.setVisible(show_download_source)
+        loading.download_source_combo.currentIndexChanged.connect(self._select_download_source)
+        loading.installEventFilter(self)
+
+    @Slot(int)
+    def _select_download_source(self, index):
+        if self.worker is not None:
+            self.worker.download_source.select(self.loading.download_source_combo.itemData(index))
+            self.loading.append_text(
+                f"下載來源已選擇：{self.loading.download_source_combo.itemText(index)}"
+            )
+
+    @Slot()
+    def start(self):
+        if self.worker is not None or self.window is not None:
+            return
+        self._data = None
+        self._error = None
+        self._cancelled = False
+        self.loading.download_source_combo.setEnabled(False)
+        self.loading.update_progress("正在檢查並載入必要資料...")
+        self.loading.append_text("正在檢查並載入必要資料...")
+        self.worker = self.worker_factory(config=self.config)
+        self.worker.download_source.select(self.loading.download_source_combo.currentData())
+        self.worker.setParent(self)
+        self.worker.downloading_signal.connect(self.loading.download_source_combo.setEnabled)
+        self.worker.log_signal.connect(self.loading.append_text)
+        self.worker.progress_signal.connect(self.loading.update_progress)
+        self.worker.done_signal.connect(self._store_data)
+        self.worker.error_signal.connect(self._store_error)
+        self.worker.finished.connect(self._worker_finished)
+        self.worker.start()
+
+    @Slot(object)
+    def _store_data(self, data):
+        self._data = data
+
+    @Slot(str)
+    def _store_error(self, error):
+        self._error = error
+
+    @Slot()
+    def _worker_finished(self):
+        # Wait for finished before allowing retry/exit or deleting the QThread.
+        self.worker.deleteLater()
+        self.worker = None
+        self.loading.download_source_combo.setEnabled(False)
+        if self._cancelled:
+            QApplication.instance().quit()
+            return
+        if self._error or self._data is None:
+            self._fail(self._error or "初始化未傳回完整資料。")
+            return
+        try:
+            self._build_window(self._data)
+        except Exception as exc:
+            self._fail(str(exc))
+        finally:
+            self._data = None
+
+    def _build_window(self, data):
+        self.loading.update_progress("正在建立主程式介面...")
+        self.loading.repaint()
+        DataRegistry.publish(data.registry)
+        publish_skill_table(data.skill_frame)
+        self.window = self.window_factory()
+        window = self.window
+        window._visibility_trace = _NextUIWindowVisibilityTrace(window)
+        window.installEventFilter(window._visibility_trace)
+        DataRegistry.window = window
+        window.parsed_items = data.parsed_items
+        window.equipment_data = data.equipment_data
+        window.lua_text = data.lua_text
+        window._item_search_index = data.search_index
+        window._item_search_index_signature = window._item_search_source_signature_value()
+        window._last_item_search_text = None
+        window.update_function_autocomplete_maps()
+        window.update_combobox(initial=True)
+
+        self.loading.update_progress("正在還原工作階段並完成首次計算...")
+        self.loading.repaint()
+        window._startup_initializing = True
+        try:
+            window._restore_workspace_session()
+            window._calc_timer.stop()
+            if not window._perform_total_effect_update():
+                raise RuntimeError("首次計算未完成，請檢查角色與技能資料。")
+        finally:
+            window._startup_initializing = False
+        window._workspace_startup_ready = True
+        window._track_workspace_history()
+        window.resize(1650, 900)
+        window._restore_workspace_sizes()
+        # Keep one visible top-level window throughout the handoff.
+        window.show()
+        self.loading.update_progress("載入完成")
+        self.loading.append_text("載入完成，1 秒後隱藏此視窗。")
+        self._handoff_timer.start(1000)
+        self.window_shown.emit(window)
+
+    @Slot()
+    def _finish_handoff(self):
+        self.loading.hide()
+        self.loading.removeEventFilter(self)
+        if self.window is not None and self.window.isVisible():
+            self.window_ready.emit(self.window)
+
+    def _fail(self, error):
+        if self.window is not None:
+            self.window._workspace_startup_ready = False
+            self.window._calc_timer.stop()
+            self.window.hide()
+            self.window.deleteLater()
+            self.window = None
+        DataRegistry.window = None
+        self.loading.update_progress("啟動失敗")
+        self.loading.append_text(f"啟動失敗：{error}")
+        choice = QMessageBox.critical(
+            self.loading, "啟動失敗", "無法完成初始化，請查看載入視窗中的錯誤紀錄。\n\n可重試載入或關閉程式。",
+            QMessageBox.Retry | QMessageBox.Close, QMessageBox.Retry,
+        )
+        if choice == QMessageBox.Retry:
+            QTimer.singleShot(0, self.start)
+        else:
+            QApplication.instance().quit()
+
+    def eventFilter(self, watched, event):
+        if watched is self.loading and event.type() == QEvent.Type.Close and self.worker:
+            self._cancelled = True
+            self.worker.requestInterruption()
+            self.loading.update_progress("正在取消載入，請稍候...")
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
+
+
 if __name__ == "__main__":
     # Windows frozen executable + multiprocessing(spawn) 必須先攔截 worker 啟動。
     # 否則 PyInstaller/Nuitka 打包後建立 child process 時，可能重新進入完整主程式 UI。
@@ -19055,7 +18312,7 @@ if __name__ == "__main__":
                         startup_cfg.get("ui_skin", UI_SKIN_FLUENT))
 
     if len(sys.argv) > 1 and sys.argv[1] == "rrf":
-
+        from RRF_compile_damage_view_raw_v4 import MainUI
         window = MainUI()
         window.show()
         sys.exit(app.exec())
@@ -19065,11 +18322,6 @@ if __name__ == "__main__":
     # 避免模組匯入後再產生第二個視窗造成閃爍。
     loading = _EARLY_STARTUP_WINDOW if _EARLY_STARTUP_WINDOW is not None else LoadingDialog()
     loading.setWindowTitle(tr("window.loading"))
-    window = None
-    worker = None
-    notes_worker = None
-    notes_dialog = None
-    startup_display_state = {"shown": False}
 
     loading.show()
     loading.raise_()
@@ -19079,126 +18331,13 @@ if __name__ == "__main__":
     # 強制 Qt 先處理視窗顯示事件
     app.processEvents()
 
-    def start_initialization():
-        global window, worker
-
-        loading.update_progress("正在建立主程式介面...")
-        loading.append_text("正在建立主程式介面...")
-        app.processEvents()
-
-        # QWidget 必須在主執行緒建立
-        window = ItemSearchApp()
-        # Retain trace observer for diagnosing OS/Qt hide/show transitions.
-        window._visibility_trace = _NextUIWindowVisibilityTrace(window)
-        window.installEventFilter(window._visibility_trace)
-        DataRegistry.window = window
-
-        loading.update_progress("正在載入資料...")
-        loading.append_text("主介面建立完成，開始載入資料...")
-        app.processEvents()
-
-        worker = InitWorker(app_instance=window)
-
-        worker.log_signal.connect(loading.append_text)
-        worker.progress_signal.connect(loading.update_progress)
-        worker.done_signal.connect(on_done)
-
-        worker.start()
-
-    def on_done(data):
-        global window
-        # Initialization may emit completion more than once through queued signals.
-        # Never enter the final startup flow or show the main window twice.
-        if startup_display_state["shown"]:
-            return
-        startup_display_state["shown"] = True
-
-        loading.update_progress("正在更新外部資料...")
-        loading.append_text("載入外部 MAP...")
-        app.processEvents()
-
-        DataRegistry.reload_all()
-
-        loading.update_progress("正在更新主介面...")
-        loading.append_text("初始化完成，正在更新介面...")
-        app.processEvents()
-
-        window.parsed_items = data or {}
-        # 資料載入完成後在 GUI thread 建立一次搜尋索引，再強制刷新初始清單。
-        window.rebuild_item_search_index()
-        window.update_combobox(initial=True)
-
-        # v14: 所有資料與裝備效果完成載入後，才還原工作階段。
-        # 優先使用 session 快照，不會寫回原專案 JSON。
-        window._restore_workspace_session()
-        window._workspace_startup_ready = True
-        window.trigger_total_effect_update()
-
-        window.resize(1650, 900)
-        # Keep a visible top-level window throughout the handoff. Closing the
-        # loading window first can briefly expose the desktop and fire Qt's
-        # lastWindowClosed signal before the main window appears.
-        # Show the main window just once, then hide the loading window without
-        # introducing an event-loop gap or changing focus a second time.
-        window.show()
-        loading.hide()
-
-        notes_url = UPDATE_NOTES_HTML_URL.strip()
-        if not notes_url:
-            return
-
-        # Schedule the optional release notes AFTER the main window has had
-        # an opportunity to paint. Neither HTTP nor the browser's DOM load
-        # may block the main-window startup path.
-        def begin_notes_check():
-            global notes_worker, notes_dialog
-            if window is None or not window.isVisible():
-                return
-            worker_for_page = UpdateNotesPageCheckWorker(notes_url, window)
-            notes_worker = worker_for_page
-            page_state = {"ready": False}
-
-            def on_page_ready(page_url):
-                global notes_dialog
-                if page_state["ready"]:
-                    return
-                page_state["ready"] = True
-
-                def on_dialog_loaded(dialog):
-                    global notes_dialog
-                    if window is not None:
-                        window._startup_pending_notes_dialog = None
-                    if dialog is None:
-                        return
-                    if window is None or not window.isVisible():
-                        dialog.close()
-                        return
-
-                    def present(ready_dialog):
-                        global notes_dialog
-                        notes_dialog = ready_dialog
-                        ready_dialog.show()
-
-                    window._present_update_notes_when_ready(dialog, present)
-
-                pending_dialog = prepare_update_notes_dialog(window, page_url, on_dialog_loaded)
-                window._startup_pending_notes_dialog = pending_dialog
-
-            def on_check_finished():
-                global notes_worker
-                if notes_worker is worker_for_page:
-                    notes_worker = None
-                worker_for_page.deleteLater()
-
-            worker_for_page.page_ready.connect(on_page_ready)
-            worker_for_page.finished.connect(on_check_finished)
-            worker_for_page.start()
-
-        # Give the main UI time to paint before starting Chromium/WebEngine.
-        QTimer.singleShot(0, begin_notes_check)
-
-    # 先讓 Qt 事件迴圈開始，再執行後續初始化
-    QTimer.singleShot(0, start_initialization)
+    # Start HTTP and hidden WebEngine loading alongside the data worker.
+    welcome_controller = StartupWelcomeController(UPDATE_NOTES_HTML_URL, app)
+    app.aboutToQuit.connect(welcome_controller.shutdown)
+    startup_controller = DesktopStartupController(loading, startup_cfg)
+    startup_controller.window_shown.connect(welcome_controller.attach_window)
+    QTimer.singleShot(0, startup_controller.start)
+    QTimer.singleShot(0, welcome_controller.start)
 
     sys.exit(app.exec())
 
