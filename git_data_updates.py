@@ -9,6 +9,11 @@ import sys
 import requests
 
 PENDING_NAME = ".pending_data_updates.json"
+USER_FILENAMES = ("USER_iteminfo_new.lua", "USER_EquipmentProperties.lua")
+
+
+def canonical_data_filename(name):
+    return next((value for value in USER_FILENAMES if value.casefold() == name.casefold()), name)
 
 
 def git_blob_sha(path):
@@ -62,7 +67,7 @@ def read_pending(data_folder):
         for name, sha in data.items()
     ):
         raise ValueError("待更新資料清單格式錯誤。")
-    return data
+    return {canonical_data_filename(name): sha for name, sha in data.items()}
 
 
 def write_pending(data_folder, files):
@@ -81,10 +86,10 @@ def queue_online_updates(data_folder, filenames, blobs):
         if "/" in name or "\\" in name or ":" in name or name in ("", ".", ".."):
             raise ValueError("無效的資料檔名")
         path = f"data/{name}"
-        # The UI retains historical User_* labels; repository paths are USER_*.
-        match = next((sha for key, sha in blobs.items() if key.casefold() == path.casefold()), None)
+        match = next(((key, sha) for key, sha in blobs.items() if key.casefold() == path.casefold()), None)
         if match is None:
             raise RuntimeError(f"GitHub 缺少檔案雜湊：{name}")
+        name = canonical_data_filename(match[0].split("/")[-1])
         pending = {key: value for key, value in pending.items() if key.casefold() != name.casefold()}
-        pending[name] = match
+        pending[name] = match[1]
     write_pending(data_folder, pending)

@@ -14,7 +14,7 @@ import time
 
 import pandas as pd
 import requests
-from git_data_updates import fetch_github_blobs, git_blob_sha, read_pending, write_pending
+from git_data_updates import canonical_data_filename, fetch_github_blobs, git_blob_sha, read_pending, write_pending
 
 from ro_core import (
     _runtime_merge_equipment_text,
@@ -262,6 +262,7 @@ class DesktopDataLoader:
                 raise ValueError("技能樹資料格式錯誤")
 
     def download(self, filename):
+        filename = canonical_data_filename(filename)
         expected_sha = self.expected_blob(filename)
         self.check_cancelled()
         while True:

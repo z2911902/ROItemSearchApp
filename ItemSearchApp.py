@@ -5227,8 +5227,8 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
     ]
     items.extend((filename, f"data/{filename}") for filename in NAVIGATION_FILES)
     items.extend([
-        ("User_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
-        ("User_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
+        ("USER_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
+        ("USER_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
         ("skill_tree.yml", "data/skill_tree.yml"),
         ("skilltreeview.lub", "data/skilltreeview.lub"),
         ("skillneme.csv", "data/skillneme.csv"),
@@ -18308,6 +18308,22 @@ class DesktopStartupController(QObject):
         loading.download_source_label.setVisible(show_download_source)
         loading.download_source_combo.setVisible(show_download_source)
         loading.download_source_combo.currentIndexChanged.connect(self._select_download_source)
+        self.failure_actions = QWidget(loading)
+        actions = QHBoxLayout(self.failure_actions)
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.copy_error_button = QPushButton("複製全部紀錄", self.failure_actions)
+        self.retry_button = QPushButton("重試載入", self.failure_actions)
+        self.close_button = QPushButton("關閉程式", self.failure_actions)
+        actions.addWidget(self.copy_error_button)
+        actions.addStretch()
+        actions.addWidget(self.retry_button)
+        actions.addWidget(self.close_button)
+        self.copy_error_button.clicked.connect(
+            lambda: QApplication.clipboard().setText(loading.text.toPlainText()))
+        self.retry_button.clicked.connect(self.start)
+        self.close_button.clicked.connect(loading.close)
+        loading.layout().addWidget(self.failure_actions)
+        self.failure_actions.hide()
         loading.installEventFilter(self)
 
     @Slot(int)
@@ -18325,6 +18341,7 @@ class DesktopStartupController(QObject):
         self._data = None
         self._error = None
         self._cancelled = False
+        self.failure_actions.hide()
         self.loading.download_source_combo.setEnabled(False)
         self.loading.update_progress("正在檢查並載入必要資料...")
         self.loading.append_text("正在檢查並載入必要資料...")
@@ -18414,6 +18431,8 @@ class DesktopStartupController(QObject):
             self.window_ready.emit(self.window)
 
     def _fail(self, error):
+        self._handoff_timer.stop()
+        self._error = str(error)
         if self.window is not None:
             self.window._workspace_startup_ready = False
             self.window._calc_timer.stop()
@@ -18423,14 +18442,12 @@ class DesktopStartupController(QObject):
         DataRegistry.window = None
         self.loading.update_progress("啟動失敗")
         self.loading.append_text(f"啟動失敗：{error}")
-        choice = QMessageBox.critical(
-            self.loading, "啟動失敗", "無法完成初始化，請查看載入視窗中的錯誤紀錄。\n\n可重試載入或關閉程式。",
-            QMessageBox.Retry | QMessageBox.Close, QMessageBox.Retry,
-        )
-        if choice == QMessageBox.Retry:
-            QTimer.singleShot(0, self.start)
-        else:
-            QApplication.instance().quit()
+        self.loading.append_text("可選取並複製錯誤文字，或按「複製全部紀錄」；檢查完成後再重試或關閉程式。")
+        self.failure_actions.show()
+        self.loading.download_source_combo.setEnabled(
+            self.config.get("update_mode", "online_only") != "local_only")
+        self.loading.show()
+        self.loading.text.setFocus()
 
     def eventFilter(self, watched, event):
         if watched is self.loading and event.type() == QEvent.Type.Close and self.worker:
