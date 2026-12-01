@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.1-261201"
+Version = "v0.10.2-261201"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -7,6 +7,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import project_image
 import math
 import multiprocessing as mp
 import os
@@ -1192,6 +1193,7 @@ class RotationSkill:
     entry_id: int = 0
     auto_cast_target: int | None = None  # target card entry_id, not skill ID
     auto_only: bool = False             # True = never cast manually; False = manual cast observes cooldown
+    motion_ms: int | None = None        # Per-skill animation reference; not a scheduling gate
 
 
 @dataclass(frozen=True)
@@ -1207,6 +1209,7 @@ class CastEvent:
     damage: float
     min_damage: float
     triggered_by: int | None = None  # triggering skill ID, or None for manual cast
+    motion_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1277,7 +1280,7 @@ def _rotation_manual_ready(spec, now, ready):
 
 
 def _rotation_fire(primary, start, ready, by_entry, aspd_ms, duration_ms):
-    """施放主動 A；若設定自詠 B，B 在 A 開始的同一瞬間直接觸發。
+    """施放主動 A；若設定自詠 B，B 在 A 詠唱完成時直接觸發。
 
     A 須遵守自身詠唱、共延、冷卻與 ASPD；自詠 B 立即造成傷害，
     不檢查 B 是否正在冷卻，也不佔用詠唱、共延或 ASPD。
@@ -1296,7 +1299,7 @@ def _rotation_fire(primary, start, ready, by_entry, aspd_ms, duration_ms):
     next_gate = max(cast_end, gcd_end, aspd_end)
     next_ready[primary.skill_id] = cooldown_end
     events = []
-    # 主動 A 要等詠唱完成才計入 A 傷害，但 B 在 A 開始時立即自詠。
+    # A 完成詠唱才計入傷害並觸發 B；超出模擬範圍則兩者都不生效。
     if cast_end <= duration_ms:
         events.append(CastEvent(
         skill_id=primary.skill_id, name=primary.name, level=primary.level,
@@ -1304,20 +1307,23 @@ def _rotation_fire(primary, start, ready, by_entry, aspd_ms, duration_ms):
         cooldown_end_ms=cooldown_end, aspd_end_ms=aspd_end,
         damage=primary.damage, min_damage=primary.min_damage,
         triggered_by=None,
+        motion_ms=primary.motion_ms,
         ))
     candidate = by_entry.get(primary.auto_cast_target)
-    if candidate is not None and candidate.skill_id != primary.skill_id:
+    if (cast_end <= duration_ms and candidate is not None
+            and candidate.skill_id != primary.skill_id):
         # 自詠瞬間生效、不佔共延／ASPD；但獨立冷卻會阻止 B 主動施放。
         # 若 B 原本仍在冷卻，較早的冷卻結束時間不能被自詠縮短。
         auto_cooldown_end = max(next_ready.get(candidate.skill_id, 0),
-                                start + candidate.cooldown_ms)
+                                cast_end + candidate.cooldown_ms)
         next_ready[candidate.skill_id] = auto_cooldown_end
         events.append(CastEvent(
             skill_id=candidate.skill_id, name=candidate.name, level=candidate.level,
-            start_ms=start, cast_end_ms=start, gcd_end_ms=start,
-            cooldown_end_ms=auto_cooldown_end, aspd_end_ms=start,
+            start_ms=cast_end, cast_end_ms=cast_end, gcd_end_ms=cast_end,
+            cooldown_end_ms=auto_cooldown_end, aspd_end_ms=cast_end,
             damage=candidate.damage, min_damage=candidate.min_damage,
             triggered_by=primary.skill_id,
+            motion_ms=candidate.motion_ms,
         ))
     return next_gate, next_ready, tuple(events)
 
@@ -1473,7 +1479,7 @@ def simulate_rotation(skills: Sequence[RotationSkill], *, duration_ms: int,
     """Fixed, priority, and bounded DPS-search scheduling with one-level auto-cast.
 
     A follows its own cast time, shared delay, ASPD and independent cooldown.
-    Auto-cast B fires immediately at A's start time, bypassing B's cast time,
+    Auto-cast B fires when A completes casting, bypassing B's cast time,
     shared delay, existing cooldown and ASPD; it starts/extends B's independent
     cooldown. Manual B cannot be cast until that timer ends. Automatic B can
     still trigger while B is cooling. There are no recursive chains (A->B->C).
@@ -1494,6 +1500,8 @@ def simulate_rotation(skills: Sequence[RotationSkill], *, duration_ms: int,
             raise ValueError(f'{spec.name} 的技能等級或施放時間無效。')
         if not all(isfinite(v) and v >= 0 for v in (spec.damage, spec.min_damage)):
             raise ValueError(f'{spec.name} 的傷害必須是非負且有限的數值。')
+        if spec.motion_ms is not None and (not isinstance(spec.motion_ms, int) or spec.motion_ms < 0):
+            raise ValueError(f'{spec.name} 的動作間隔無效。')
         key = spec.entry_id or -index
         if key in by_entry:
             raise ValueError('技能卡片 ID 重複，無法建立自詠關係。')
@@ -1651,16 +1659,35 @@ class RotationSkillCard(QFrame):
         self.auto_skill.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.auto_skill.setMinimumWidth(66)
         self.auto_skill.addItem('無', None)
-        self.auto_skill.setToolTip('A 施放時立即自詠 B：不等待 B 冷卻，也不占 B 詠唱／共延／ASPD；但會啟動 B 獨立冷卻，主動施放 B 須等冷卻結束。不串聯觸發。')
+        self.auto_skill.setToolTip('A 詠唱完成時自詠 B：不等待 B 冷卻，也不占 B 詠唱／共延／ASPD；但會從觸發時啟動 B 獨立冷卻，主動施放 B 須等冷卻結束。不串聯觸發。')
         options.addWidget(self.auto_skill, 3)
         self.auto_only = QCheckBox('僅自詠')
         self.auto_only.setToolTip('勾選：本技能只會被自詠觸發，仍會顯示並啟動自身冷卻。\n未勾選：可以手動施放，但必須等待本技能最近一次主動或自詠造成的冷卻結束。自詠本身仍不等待冷卻。')
         options.addWidget(self.auto_only)
         body.addLayout(options)
 
+        motion_options = QHBoxLayout()
+        self.show_motion_interval = QCheckBox('顯示動作間隔')
+        self.show_motion_interval.setToolTip('勾選後顯示此技能的動作間隔設定與時間軸淡藍條；取消勾選會保留已設定的數值。')
+        motion_options.addWidget(self.show_motion_interval)
+        self.motion_interval = QDoubleSpinBox()
+        self.motion_interval.setDecimals(3)
+        self.motion_interval.setRange(-0.001, 30.0)
+        self.motion_interval.setSingleStep(0.01)
+        self.motion_interval.setSpecialValueText('角色 ACT12 參考')
+        self.motion_interval.setSuffix(' 秒')
+        self.motion_interval.setValue(-0.001)
+        self.motion_interval.setVisible(False)
+        self.motion_interval.setToolTip('此技能自己的動作間隔，可依實測指定。預設使用目前角色外觀 ACT12 原速參考；A 自詠 B 時讀取 B 的此欄，不沿用 A。僅顯示動畫參考，尚未加入排程限制。')
+        motion_options.addWidget(self.motion_interval)
+        motion_options.addStretch()
+        body.addLayout(motion_options)
+
         self.element.currentIndexChanged.connect(owner.schedule_recalculation)
         self.auto_skill.currentIndexChanged.connect(owner.schedule_recalculation)
         self.auto_only.toggled.connect(owner.schedule_recalculation)
+        self.motion_interval.valueChanged.connect(owner.schedule_recalculation)
+        self.show_motion_interval.toggled.connect(self._toggle_motion_interval)
         self.auto_only.toggled.connect(lambda checked: self.auto_skill.setEnabled(not checked))
         self.refresh_display()
 
@@ -1675,7 +1702,7 @@ class RotationSkillCard(QFrame):
         else:
             height, inset = 76, 3
         self.card_body_layout.setContentsMargins(8, inset, 8, inset)
-        self.setMinimumHeight(height)
+        self.setMinimumHeight(height + 26)
         self.updateGeometry()
 
     def selected_id(self):
@@ -1683,6 +1710,19 @@ class RotationSkillCard(QFrame):
 
     def element_override(self):
         return self.element.currentData()
+
+    def motion_interval_ms(self):
+        if not self.show_motion_interval.isChecked():
+            return None
+        if self.motion_interval.value() >= 0:
+            return round(self.motion_interval.value() * 1000)
+        reference = self.owner.host.rotation_character_motion(self.owner.motion_gender.currentData())
+        return reference['interval_ms'] if reference else None
+
+    def _toggle_motion_interval(self, checked):
+        self.motion_interval.setVisible(checked)
+        self.owner._adjust_cards_height()
+        self.owner.schedule_recalculation()
 
     def refresh_auto_targets(self, cards):
         previous = self.auto_skill.currentData()
@@ -1775,6 +1815,36 @@ class RotationDragArea(QFrame):
         painter.end()
 
 
+def rotation_motion_reference(job_key, gender, records):
+    """Raw ACT12 playback reference, separate from the simulator's ASPD gate."""
+    sprite = str(job_key or '').lower()
+    sprite = {'elemental_master': 'elemetal_master'}.get(sprite, sprite)
+    fixed_gender = {'troubadour': '남', 'trouvere': '여',
+                    'shinkiro': '남', 'shiranui': '여'}
+    sex = fixed_gender.get(sprite, gender)
+    race = '도람족' if sprite == 'spirit_handler' else '인간족'
+    path = f'data/sprite/{race}/몸통/{sex}/{sprite}_{sex}.act'
+    record = next((r for r in records if r.get('path') == path), None)
+    if record is None:
+        return None
+    action = next((a for a in record.get('actions', []) if a.get('action') == 12), None)
+    if action is None:
+        return None
+    frames, ticks = action.get('frames'), action.get('frame_interval_ticks')
+    frames = frames if isinstance(frames, list) else [frames] * 8
+    ticks = ticks if isinstance(ticks, list) else [ticks] * 8
+    if (len(frames) != 8 or len(ticks) != 8 or
+            any(not isinstance(v, (int, float)) or not isfinite(v) or v <= 0
+                for v in frames + ticks)):
+        return None
+    lengths = [f * t * 24 for f, t in zip(frames, ticks)]
+    # A single interval is only shown when all eight directions agree.
+    if len(set(lengths)) != 1:
+        return None
+    return {'interval_ms': round(lengths[0]), 'gender': sex,
+            'frames': frames[0], 'ticks': ticks[0], 'path': path}
+
+
 class RotationTimeline(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1784,7 +1854,7 @@ class RotationTimeline(QWidget):
 
     def show_result(self, result):
         self.result = result
-        self.setMinimumHeight(85 + 34 * len(result.by_skill) if result else 140)
+        self.setMinimumHeight(65 + 44 * len(result.by_skill) if result else 140)
         self.update()
 
     def paintEvent(self, _event):
@@ -1794,9 +1864,9 @@ class RotationTimeline(QWidget):
         result = self.result
         if result is None:
             p.setPen(self.palette().text().color())
-            p.drawText(self.rect(), Qt.AlignCenter, '模擬後在此顯示各技能詠唱／冷卻時間軸')
+            p.drawText(self.rect(), Qt.AlignCenter, '模擬後在此顯示各技能施放／冷卻／共延／攻速間隔／動作間隔時間軸')
             return
-        left, right, top = 105, 18, 32
+        left, right, top = 210, 18, 32
         width = max(50, self.width() - left - right)
         duration = result.duration_ms
         def px(t):
@@ -1809,44 +1879,85 @@ class RotationTimeline(QWidget):
             x = int(left + i * width / 10)
             p.drawLine(x, top - 7, x, self.height() - 12)
             p.setPen(text_color)
-            p.drawText(x - 18, 8, 42, 17, Qt.AlignHCenter,
+            p.drawText(min(self.width() - 44, max(0, x - 18)), 8, 42, 17, Qt.AlignHCenter,
                        f'{duration * i / 10000:g}s')
             p.setPen(grid_color)
+        events_by_skill = defaultdict(list)
+        for ev in result.events:
+            events_by_skill[(ev.skill_id, ev.level)].append(ev)
         for index, spec in enumerate(result.by_skill):
-            y = top + index * 34
+            y = top + index * 44
             base = COLORS[index % len(COLORS)]
             p.setPen(text_color)
             fm = QFontMetrics(p.font())
-            p.drawText(5, y + 11, fm.elidedText(spec.name, Qt.ElideRight, 95))
+            p.drawText(5, y + 15, fm.elidedText(spec.name, Qt.ElideRight, left - 15))
+            skill_events = events_by_skill[(spec.skill_id, spec.level)]
+            aspd_values = sorted({(e.aspd_end_ms - e.cast_end_ms) / 1000 for e in skill_events})
+            motion_values = sorted({e.motion_ms / 1000 for e in skill_events if e.motion_ms is not None})
+            def interval_text(values):
+                if not values:
+                    return '—'
+                return f'{values[0]:.3f}' if len(values) == 1 else f'{values[0]:.3f}～{values[-1]:.3f}'
+            p.save()
+            small_font = p.font()
+            small_font.setPointSize(8)
+            p.setFont(small_font)
+            detail = f'攻速 {interval_text(aspd_values)}s／動作 {interval_text(motion_values)}s'
+            p.drawText(5, y + 32, QFontMetrics(small_font).elidedText(detail, Qt.ElideRight, left - 15))
+            p.restore()
             p.setPen(Qt.NoPen)
             p.setBrush(self.palette().alternateBase().color())
             p.drawRoundedRect(left, y, width, 21, 2, 2)
-            for ev in result.events:
-                if (ev.skill_id, ev.level) != (spec.skill_id, spec.level):
+            cooldown_color = QColor(base)
+            cooldown_color.setAlpha(70)
+            # Draw both delays in the skill's row; the translucent black GCD
+            # remains distinguishable where it overlaps the colored cooldown.
+            for end_field, color in (
+                ('cooldown_end_ms', cooldown_color),
+                ('gcd_end_ms', QColor(0, 0, 0, 85)),
+            ):
+                p.setBrush(color)
+                for ev in events_by_skill[(spec.skill_id, spec.level)]:
+                    # Auto casts start cooldown, but never occupy GCD or ASPD.
+                    end_ms = getattr(ev, end_field)
+                    if end_ms <= ev.cast_end_ms or ev.cast_end_ms >= duration:
+                        continue
+                    start, end = px(ev.cast_end_ms), px(end_ms)
+                    p.drawRect(int(start), y + 3, max(1, int(end - start)), 15)
+            for ev in events_by_skill[(spec.skill_id, spec.level)]:
+                if ev.start_ms >= duration:
                     continue
-                # Cooldown is skill-specific; other tracks remain available.
-                if ev.cooldown_end_ms > ev.cast_end_ms and ev.cast_end_ms < duration:
-                    shade = QColor(base)
-                    shade.setAlpha(70)
-                    p.setBrush(shade)
-                    start = px(ev.cast_end_ms)
-                    end = px(ev.cooldown_end_ms)
-                    p.drawRect(int(start), y + 4, max(1, int(end - start)), 13)
                 p.setBrush(base)
                 start = px(ev.start_ms)
                 end = px(ev.cast_end_ms)
                 if ev.triggered_by is not None:
                     # Narrow bar identifies an automatic cast running in parallel.
                     if ev.cast_end_ms > ev.start_ms:
-                        p.drawRoundedRect(int(start), y + 9, max(3, int(end - start)), 8, 2, 2)
+                        p.drawRoundedRect(int(start), y + 9, max(3, int(end - start)), 4, 2, 2)
                     else:
-                        p.drawRect(int(start), y + 9, 3, 8)
+                        p.drawRect(int(start), y + 9, 3, 4)
                 elif ev.cast_end_ms > ev.start_ms:
                     p.drawRoundedRect(int(start), y + 3, max(3, int(end - start)), 15, 2, 2)
                 else:
                     p.drawRect(int(start), y + 2, 3, 18)
+            # Touching strips below the cast row: white ASPD, then light-blue
+            # motion. Motion belongs to the event's skill, including auto B.
+            p.setPen(QPen(QColor('#606060'), 1))
+            p.setBrush(QColor('#FFFFFF'))
+            for ev in events_by_skill[(spec.skill_id, spec.level)]:
+                if ev.aspd_end_ms <= ev.cast_end_ms or ev.cast_end_ms >= duration:
+                    continue
+                start, end = px(ev.cast_end_ms), px(ev.aspd_end_ms)
+                p.drawRect(int(start), y + 18, max(1, int(end - start)), 4)
+            p.setPen(QPen(QColor('#5E91B0'), 1))
+            p.setBrush(QColor('#ADD8E6'))
+            for ev in skill_events:
+                if ev.motion_ms is None or ev.motion_ms <= 0 or ev.cast_end_ms >= duration:
+                    continue
+                start, end = px(ev.cast_end_ms), px(ev.cast_end_ms + ev.motion_ms)
+                p.drawRect(int(start), y + 22, max(1, int(end - start)), 4)
         p.setPen(text_color)
-        p.drawText(5, self.height() - 9, '粗條＝主動施放   細條＝自詠瞬間觸發   淡色＝獨立冷卻（含自詠）')
+        p.drawText(5, self.height() - 9, '實色＝施放（細條自詠）　半透明＝冷卻　黑半透明＝共延　白＝攻速間隔　淡藍＝動作間隔（參考）')
         p.end()
 
 
@@ -1878,7 +1989,7 @@ class MultiSkillRotationWidget(QWidget):
         font.setPointSize(max(11, font.pointSize() + 1))
         heading.setFont(font)
         outer.addWidget(heading)
-        explanation = QLabel('左側拖曳卡片即刻更新；A 施放時立即自詠 B，自詠不檢查 B 冷卻與詠唱／共延／攻速，但會啟動 B 的獨立冷卻，手動施放 B 必須等待。右側顯示主動／自詠傷害與總計。')
+        explanation = QLabel('左側拖曳卡片即刻更新；A 詠唱完成時自詠 B，自詠不檢查 B 冷卻與詠唱／共延／攻速，但會從觸發時啟動 B 的獨立冷卻，手動施放 B 必須等待。右側顯示主動／自詠傷害與總計。')
         explanation.setWordWrap(True)
         outer.addWidget(explanation)
         self.context_summary = QLabel('角色／增傷／減傷設定：待同步')
@@ -1904,6 +2015,11 @@ class MultiSkillRotationWidget(QWidget):
         self.mode.addItem('最高 DPS 自動排程（近似搜尋）', 'optimal')
         self.mode.setMinimumWidth(230)
         controls.addWidget(self.mode)
+        controls.addWidget(QLabel('動作外觀'))
+        self.motion_gender = QComboBox()
+        self.motion_gender.addItem('男', '남')
+        self.motion_gender.addItem('女', '여')
+        controls.addWidget(self.motion_gender)
         controls.addStretch()
         refresh = QPushButton('↻ 同步角色設定')
         refresh.clicked.connect(self.refresh_from_host)
@@ -1911,6 +2027,8 @@ class MultiSkillRotationWidget(QWidget):
         outer.addLayout(controls)
         self.duration.valueChanged.connect(self.schedule_recalculation)
         self.mode.currentIndexChanged.connect(self._on_mode_changed)
+        self.motion_gender.currentIndexChanged.connect(self._refresh_interval_display)
+        self.motion_gender.currentIndexChanged.connect(self.schedule_recalculation)
 
         # Left: skill cards and drag sorting. Right: aggregated damage.
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -1987,7 +2105,13 @@ class MultiSkillRotationWidget(QWidget):
         self._adjust_cards_height()
         outer.addWidget(split, 1)
 
-        outer.addWidget(QLabel('③ 技能時間軸｜粗條主動，細條自詠瞬發，淡色為技能冷卻（含自詠）'))
+        timeline_heading = QLabel('③ 技能時間軸｜實色施放、半透明冷卻、黑半透明共延；白色攻速間隔、淡藍色動作間隔')
+        timeline_heading.setWordWrap(True)
+        outer.addWidget(timeline_heading)
+        self.interval_display = QLabel('攻速間隔：— 秒　動作間隔：— 秒')
+        self.interval_display.setWordWrap(True)
+        self.interval_display.setToolTip('攻速間隔沿用目前角色 ASPD。動作間隔為目前職業預設外觀 ACT12 的原速播放參考；尚未作為技能排程限制。')
+        outer.addWidget(self.interval_display)
         self.timeline = RotationTimeline()
         self.timeline_scroll = QScrollArea()
         self.timeline_scroll.setWidgetResizable(True)
@@ -1996,14 +2120,14 @@ class MultiSkillRotationWidget(QWidget):
         self.timeline_scroll.setMaximumHeight(390)
         outer.addWidget(self.timeline_scroll)
         outer.addWidget(QLabel('④ 施放事件明細（前 300 筆）'))
-        self.events = QTableWidget(0, 7)
+        self.events = QTableWidget(0, 10)
         self.events.setHorizontalHeaderLabels([
-            '序號', '技能', '觸發方式', '開始 s', '完成 s', '共延結束 s', '獨立冷卻結束 s'])
+            '序號', '技能', '觸發方式', '開始 s', '完成 s', '共延結束 s', '獨立冷卻結束 s', '攻速結束 s', '攻速間隔 s', '動作間隔 s（參考）'])
         self.events.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.events.setMinimumHeight(155)
         self.events.setMaximumHeight(245)
         outer.addWidget(self.events)
-        note = QLabel('自詠模擬規則：A 開始時立即自詠 B，不檢查 B 當下冷卻，也不佔用 B 的詠唱／共延／ASPD；每次自詠會啟動或延長 B 的獨立冷卻，淡色區段和事件明細同步顯示。B 未勾「僅自詠」時，主動施放須等最後一次主動或自詠的冷卻結束；自詠仍可在冷卻中觸發。不遞迴觸發 C。此為設定的模擬模型，實際伺服器規則可能不同。')
+        note = QLabel('自詠模擬規則：A 詠唱完成時才觸發 B；A 未在模擬時間內完成詠唱就不會觸發 B。自詠不檢查 B 當下冷卻，也不佔用 B 的詠唱／共延／ASPD；每次自詠會從觸發時啟動或延長 B 的獨立冷卻，淡色區段和事件明細同步顯示。B 未勾「僅自詠」時，主動施放須等最後一次主動或自詠的冷卻結束；自詠仍可在冷卻中觸發。不遞迴觸發 C。此為設定的模擬模型，實際伺服器規則可能不同。')
         note.setWordWrap(True)
         outer.addWidget(note)
         outer.addStretch()
@@ -2034,7 +2158,7 @@ class MultiSkillRotationWidget(QWidget):
         if hasattr(self, 'cards_splitter'):
             # 一次擴展整個左右欄的最小高度；不讓左欄出現第二層捲軸。
             # 畫面不足時只有最外層視窗捲動（保留右側表格的正常捲動）。
-            self.cards_splitter.setMinimumHeight(max(365, needed + 145))
+            self.cards_splitter.setMinimumHeight(max(365, needed + 175))
             self.cards_splitter.updateGeometry()
 
     def refresh_from_host(self, *_):
@@ -2072,7 +2196,22 @@ class MultiSkillRotationWidget(QWidget):
             self._renumber()
         finally:
             self._refreshing = False
+        self._refresh_interval_display()
         self.schedule_recalculation()
+
+    def _refresh_interval_display(self, *_):
+        aspd_ms = self.host.rotation_aspd_interval_ms()
+        reference = self.host.rotation_character_motion(self.motion_gender.currentData())
+        aspd_text = '—' if aspd_ms is None else f'{aspd_ms / 1000:.3f}'
+        if reference:
+            sex = '男' if reference['gender'] == '남' else '女'
+            motion_text = (f'{reference["interval_ms"] / 1000:.3f} 秒'
+                           f'（{sex}／ACT12 {reference["frames"]:g} 張，原速參考）')
+        else:
+            motion_text = '— 秒（無對應動作資料）'
+        self.interval_display.setText(f'攻速間隔：{aspd_text} 秒　預設動作間隔：{motion_text}\n'
+                                      '動作依各技能卡片設定；A 自詠 B 使用 B 的動作間隔，淡藍條顯示在 B 行。')
+        self.timeline.update()
 
     def refresh_catalog(self):
         all_catalog = list(self.host.rotation_skill_catalog(job_only=False))
@@ -2258,6 +2397,7 @@ class MultiSkillRotationWidget(QWidget):
                     entry_id=card.entry_id,
                     auto_cast_target=card.auto_skill.currentData(),
                     auto_only=card.auto_only.isChecked(),
+                    motion_ms=card.motion_interval_ms(),
                 ))
             aspd_ms = self.host.rotation_aspd_interval_ms()
             if aspd_ms is None:
@@ -2266,6 +2406,7 @@ class MultiSkillRotationWidget(QWidget):
                 specs, duration_ms=round(self.duration.value() * 1000),
                 mode=self.mode.currentData(), aspd_ms=int(aspd_ms),
             )
+            self._refresh_interval_display()
             self._show_result(result)
         except Exception as exc:
             self._last_result = None
@@ -2320,7 +2461,10 @@ class MultiSkillRotationWidget(QWidget):
                       f'{event.start_ms / 1000:.3f}',
                       f'{event.cast_end_ms / 1000:.3f}',
                       f'{event.gcd_end_ms / 1000:.3f}',
-                      f'{event.cooldown_end_ms / 1000:.3f}']
+                      f'{event.cooldown_end_ms / 1000:.3f}',
+                      f'{event.aspd_end_ms / 1000:.3f}',
+                      f'{(event.aspd_end_ms - event.cast_end_ms) / 1000:.3f}',
+                      '—' if event.motion_ms is None else f'{event.motion_ms / 1000:.3f}']
             for j, value in enumerate(values):
                 self.events.setItem(i, j, QTableWidgetItem(str(value)))
         self.events.resizeColumnsToContents()
@@ -9134,6 +9278,8 @@ class ItemSearchApp(QWidget):
         result.append(f"{pad_label('使用技能:')}{selected_skill_name}")
         if not results:
             result.append("❌ 無法計算技能傷害，請檢查公式與變數")
+            if render_output:
+                self._project_image_damage_lines = list(result)
             return
 
         # 預備總傷害合計
@@ -9367,6 +9513,7 @@ class ItemSearchApp(QWidget):
                 self.steps.append(["打擊虛數", (1/r["times"])*100])
                 self.steps.append(["總傷害", r["times"]*100])
 
+        self._project_image_damage_lines = list(result)
         result.extend(bottom_result)#顯示前面儲存的公式
         if render_output:
             # 連續比較時先在記憶體產生比較結果，最後只更新 custom_calc_box 一次。
@@ -10302,15 +10449,13 @@ class ItemSearchApp(QWidget):
                 file_path = item.get("file")
                 # 無快照時可由原 JSON 還原；原 JSON 缺失則不建立空白分頁。
                 if not isinstance(data, dict) and file_path and os.path.isfile(file_path):
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
+                    data = project_image.read_project(file_path)
                 if not isinstance(data, dict):
                     continue
                 saved_hash = item.get("saved_hash")
                 if "saved_hash" not in item and file_path and os.path.isfile(file_path):
                     try:
-                        with open(file_path, "r", encoding="utf-8") as original:
-                            saved_hash = self._workspace_fingerprint(json.load(original))
+                        saved_hash = self._workspace_fingerprint(project_image.read_project(file_path))
                     except (OSError, ValueError):
                         saved_hash = None
                 # 相容 v2 暫存（沒有歷史陣列）。各步必須是有效配置快照。
@@ -12165,6 +12310,20 @@ class ItemSearchApp(QWidget):
     def rotation_aspd_interval_ms(self):
         """與現有 CastBarWidget.set_aspd 轉換一致。"""
         return getattr(getattr(self, "cast_bar", None), "_aspd_ms", None)
+
+    def rotation_character_motion(self, gender):
+        """Read local ACT metadata for the selected character's default outfit."""
+        if not hasattr(self, '_rotation_motion_records'):
+            path = Path(get_app_base_dir()) / 'data' / 'character_action_frames.json'
+            try:
+                payload = json.loads(path.read_text(encoding='utf-8'))
+                self._rotation_motion_records = payload['files']
+            except (OSError, ValueError, KeyError, TypeError):
+                self._rotation_motion_records = []
+        job_box = getattr(self, 'input_fields', {}).get('JOB')
+        job_id = job_box.currentData() if job_box is not None else None
+        job_key = job_dict.get(job_id, {}).get('id_jobneme')
+        return rotation_motion_reference(job_key, gender, self._rotation_motion_records)
 
     def rotation_skill_timing(self, skill_id: int, level: int):
         """直接使用 Stage21.24 時間核心及目前裝備、DEX、INT。"""
@@ -16772,19 +16931,15 @@ class ItemSearchApp(QWidget):
         # 路徑 + 檔名
         default_path = os.path.join(default_dir, filename_part)
 
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            tr("dialog.save_as"),
-            default_path,          # ⭐ 關鍵在這
-            "JSON Files (*.json)"
+        file_path, selected_filter = QFileDialog.getSaveFileName(
+            self, tr("dialog.save_as"), default_path,
+            "JSON Files (*.json);;PNG 專案圖片 (*.png)"
         )
-
         if file_path:
-            if not file_path.lower().endswith(".json"):
-                file_path += ".json"
-
+            if not file_path.lower().endswith((".json", ".png")):
+                file_path += ".png" if "*.png" in selected_filter else ".json"
             self.save_to_file(file_path)
-            
+
     # === CORE DEDUP PHASE 8: CHARACTER BUILD ADAPTER ===
     def collect_character_build(self):
         data = {}
@@ -16839,12 +16994,34 @@ class ItemSearchApp(QWidget):
         return build
 
     def save_to_file(self, file_path):
-        build = self.collect_character_build()
-        data = build.to_dict(include_metadata=True)
-        self.last_character_build = build
         try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            if file_path.lower().endswith(".png"):
+                self._project_image_damage_lines = None
+                self._calc_timer.stop()
+                if not self._perform_total_effect_update() or self._project_image_damage_lines is None:
+                    raise ValueError("傷害計算未完成，無法儲存專案圖片")
+            build = self.collect_character_build()
+            data = build.to_dict(include_metadata=True)
+            self.last_character_build = build
+            if file_path.lower().endswith(".png"):
+                title = os.path.splitext(os.path.basename(file_path))[0]
+                request = self.last_core_effect_request
+                notes = {}
+                for slot in request.slots:
+                    if not slot.note.strip():
+                        continue
+                    try:
+                        parsed = parse_lua_effects_with_variables(
+                            slot.note, request.refine_inputs, request.get_values, slot.grade,
+                            unit_map, size_map, effect_map, hide_unrecognized=False,
+                            current_location_slot=slot.slot_id,
+                        )
+                        notes[slot.part_name] = "\n".join(str(line) for line in parsed if str(line).strip()) or slot.note
+                    except Exception:
+                        notes[slot.part_name] = slot.note
+                project_image.save_project(file_path, data, project_image.build_report(self, title, self._project_image_damage_lines, notes))
+            else:
+                self._atomic_json_write(file_path, data)
             self.current_file = file_path
             self.update_window_title()
             self._workspace_mark_saved(file_path)
@@ -16921,7 +17098,7 @@ class ItemSearchApp(QWidget):
             self,
             tr("dialog.select_project_file"),
             default_dir,
-            "JSON Files (*.json)",
+            "專案檔 (*.json *.png);;JSON Files (*.json);;PNG 專案圖片 (*.png)",
         )
         if not file_paths:
             return
@@ -16948,8 +17125,7 @@ class ItemSearchApp(QWidget):
                 last_existing_index = opened_paths[key]
                 continue
             try:
-                with open(path, "r", encoding="utf-8-sig") as source:
-                    raw_data = json.load(source)
+                raw_data = project_image.read_project(path)
                 if not isinstance(raw_data, dict):
                     raise ValueError("JSON 根節點必須是物件")
                 build = CoreCharacterBuild.from_dict(raw_data)
