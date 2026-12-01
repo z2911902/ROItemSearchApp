@@ -27242,6 +27242,70 @@ ReformInfo = {
 		PreserveGrade = true,
 		InformationString = { "<B>組合結果資訊說明</B>", "1) 精煉值 : 不變", "2) 卡片與附魔資訊 : 不變", "3) 隨機能力 : 賦予1~2種", "4) 等級資訊 : 不變" }
 	},
+	[1728] = {
+		BaseItem = "S_SU_HRC_Earring",
+		Material = {
+			S_Enchant_Essence = 2
+		},
+		ResultItem = "S_SU_HRC_Earring",
+		NeedRefineMin = 0,
+		NeedRefineMax = 10,
+		NeedOptionNumMin = 0,
+		IsEmptySocket = false,
+		ChangeRefineValue = 0,
+		RandomOptionCode = "NSU",
+		PreserveSocketItem = true,
+		PreserveGrade = true,
+		InformationString = { "<B>組合結果資訊說明</B>", "1) 精煉值 : 不變", "2) 卡片與附魔資訊 : 不變", "3) 隨機能力 : 賦予1~2種", "4) 等級資訊 : 不變" }
+	},
+	[1729] = {
+		BaseItem = "S_SU_HRC_Pendant",
+		Material = {
+			S_Enchant_Essence = 2
+		},
+		ResultItem = "S_SU_HRC_Pendant",
+		NeedRefineMin = 0,
+		NeedRefineMax = 10,
+		NeedOptionNumMin = 0,
+		IsEmptySocket = false,
+		ChangeRefineValue = 0,
+		RandomOptionCode = "NSU",
+		PreserveSocketItem = true,
+		PreserveGrade = true,
+		InformationString = { "<B>組合結果資訊說明</B>", "1) 精煉值 : 不變", "2) 卡片與附魔資訊 : 不變", "3) 隨機能力 : 賦予1~2種", "4) 等級資訊 : 不變" }
+	},
+	[1730] = {
+		BaseItem = "S_SU_BSP_Armor",
+		Material = {
+			S_Enchant_Essence = 2
+		},
+		ResultItem = "S_SU_BSP_Armor",
+		NeedRefineMin = 0,
+		NeedRefineMax = 10,
+		NeedOptionNumMin = 0,
+		IsEmptySocket = false,
+		ChangeRefineValue = 0,
+		RandomOptionCode = "NSU",
+		PreserveSocketItem = true,
+		PreserveGrade = true,
+		InformationString = { "<B>組合結果資訊說明</B>", "1) 精煉值 : 不變", "2) 卡片與附魔資訊 : 不變", "3) 隨機能力 : 賦予1~2種", "4) 等級資訊 : 不變" }
+	},
+	[1731] = {
+		BaseItem = "S_SU_BSP_Shoes",
+		Material = {
+			S_Enchant_Essence = 2
+		},
+		ResultItem = "S_SU_BSP_Shoes",
+		NeedRefineMin = 0,
+		NeedRefineMax = 10,
+		NeedOptionNumMin = 0,
+		IsEmptySocket = false,
+		ChangeRefineValue = 0,
+		RandomOptionCode = "NSU",
+		PreserveSocketItem = true,
+		PreserveGrade = true,
+		InformationString = { "<B>組合結果資訊說明</B>", "1) 精煉值 : 不變", "2) 卡片與附魔資訊 : 不變", "3) 隨機能力 : 賦予1~2種", "4) 等級資訊 : 不變" }
+	},
 	[1743] = {
 		BaseItem = "S_MT_TL_Earring",
 		Material = {
@@ -28960,6 +29024,26 @@ ReformInfo = {
 		PreserveSocketItem = true,
 		PreserveGrade = true,
 		InformationString = { "<B>組合成果資訊說明</B>", "1) 精煉值 : ^FF0000-5^000000", "2) 隨機能力資訊 : 保留", "3) 卡片及附魔資訊 : 保留" }
+	},
+	[10205] = {
+		BaseItem = "Tristan_Cape",
+		Material = {
+			Armor_Stone_3 = 200,
+			Broken_Crown = 80,
+			Barmund_Soul_Essence = 80,
+			Zelunium = 1000,
+			Energy_Xtal_TC_TW = 1
+		},
+		ResultItem = "Tristan_Cape_UPD",
+		NeedRefineMin = 9,
+		NeedRefineMax = 20,
+		NeedOptionNumMin = 0,
+		IsEmptySocket = false,
+		ChangeRefineValue = -5,
+		RandomOptionCode = "",
+		PreserveSocketItem = true,
+		PreserveGrade = true,
+		InformationString = { "<B>組合成果資訊說明</B>", "1) 精煉值 : ^FF0000-5^000000", "2) 隨機能力資訊 : 保留", "3) 卡片及附魔資訊 : 保留" }
 	}
 }
 ReformItemList = {
@@ -29195,7 +29279,8 @@ ReformItemList = {
 		10200,
 		10202,
 		10203,
-		10204
+		10204,
+		10205
 	},
 	C_Weapon_Reform_1 = {
 		113,
@@ -29980,7 +30065,11 @@ ReformItemList = {
 		1665,
 		1666,
 		1667,
-		1668
+		1668,
+		1728,
+		1729,
+		1730,
+		1731
 	},
 	C_Boots_LT_Hammer = { 10201 },
 	Time_Gap_Refine_Hammer = {

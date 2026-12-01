@@ -5181,7 +5181,13 @@ ItemDBNameTbl = {
 	["S_CD_DF_Armor"] = 24969,
 	["S_CD_DF_Shoes"] = 24970,
 	["Energy_Xtal_MT_TW"] = 1003377,
-	["Morocc_Thief_S_UPD"] = 481011
+	["Morocc_Thief_S_UPD"] = 481011,
+	["S_SU_HRC_Earring"] = 1270031,
+	["S_SU_HRC_Pendant"] = 1270032,
+	["S_SU_BSP_Armor"] = 1270033,
+	["S_SU_BSP_Shoes"] = 1270034,
+	["Energy_Xtal_TC_TW"] = 1003398,
+	["Tristan_Cape_UPD"] = 481025
 }
 
 -- Function #0
