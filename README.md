@@ -29,7 +29,6 @@ ROItemSearchApp 是一款面向《RO 仙境傳說 Online》台灣伺服器（TWR
 - 模擬技能樹及技能時間相關效果。
 - 儲存、載入及切換裝備配置，並匯出至 ROCalculator（`.roc`）。
 - 檢查並更新必要的遊戲資料檔案。
-- 本機來源模式會從遊戲的 `data.grf` 擷取並解編譯怪物搜尋所需的 `navi_map_tw.lub`、`navi_mob_tw.lub`，輸出至程式的 `data` 資料夾；兩個檔案也會列入本機資料更新清單。
 
 ## 快速使用教學
 

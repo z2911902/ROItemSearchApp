@@ -5225,8 +5225,7 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
         ("EFSTIDs.lua", "data/EFSTIDs.lua"),
         ("lapineupgradebox.lub", "data/lapineupgradebox.lub"),
     ]
-    if update_mode == "local_only":
-        items.extend((filename, f"data/{filename}") for filename in NAVIGATION_FILES)
+    items.extend((filename, f"data/{filename}") for filename in NAVIGATION_FILES)
     items.extend([
         ("User_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
         ("User_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
