@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.2-261201"
+Version = "v0.10.3-261202"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -64,6 +64,7 @@ from PySide6.QtCore import (
     QThread,
     QTimer,
     QUrl,
+    QVariantAnimation,
     Qt,
     Signal,
     Slot,
@@ -4061,6 +4062,28 @@ class FunctionSyntaxTextEdit(QTextEdit):
                 event.ignore()
                 return
 
+        if event.key() in (Qt.Key_Enter, Qt.Key_Return):
+            # If Enter is pressed at the end of a numeric argument, keep the
+            # function's closing ')' on the current line before starting a new
+            # line. This avoids splitting a call into unparsable fragments.
+            cursor = self.textCursor()
+            context = self._current_function_context()
+            if context and not cursor.hasSelection() and context["arg"].get("type") == "value":
+                block = cursor.block()
+                block_text = block.text()
+                pos = cursor.positionInBlock()
+                candidates = list(re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", block_text[:pos]))
+                match = next(
+                    (candidate for candidate in reversed(candidates)
+                     if candidate.group(1) == context["func_name"]),
+                    None,
+                )
+                if match:
+                    close_pos = self._matching_close_paren(block_text, match.end() - 1)
+                    if close_pos is not None and block_text[pos:close_pos].strip() == "":
+                        cursor.setPosition(block.position() + close_pos + 1)
+                        self.setTextCursor(cursor)
+
         super().keyPressEvent(event)
         self._schedule_completion_refresh()
 
@@ -7415,6 +7438,32 @@ class ItemSearchApp(QWidget):
         return super().event(event)
 
     def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat()
+                and isinstance(obj, QWidget) and obj.window() is self):
+            modifiers = event.modifiers()
+            control = Qt.KeyboardModifier.ControlModifier
+            shift = Qt.KeyboardModifier.ShiftModifier
+            key = event.key()
+            if modifiers == control and key == Qt.Key.Key_Z:
+                shortcut_action = ("Ctrl+Z", "復原")
+            elif modifiers == control and key == Qt.Key.Key_Y:
+                shortcut_action = ("Ctrl+Y", "重做")
+            elif modifiers == (control | shift) and key == Qt.Key.Key_Z:
+                shortcut_action = ("Ctrl+Shift+Z", "重做")
+            else:
+                shortcut_action = None
+            focused = QApplication.focusWidget()
+            if shortcut_action and isinstance(focused, (QLineEdit, QTextEdit, QPlainTextEdit)) and not focused.isReadOnly():
+                sequence, action_name = shortcut_action
+                available = (focused.isUndoAvailable() if action_name == "復原" else focused.isRedoAvailable()) if isinstance(focused, QLineEdit) else (
+                    focused.document().isUndoAvailable() if action_name == "復原" else focused.document().isRedoAvailable()
+                )
+                notice = f"文字欄位{action_name}" if available else f"文字欄位沒有可{action_name}的動作"
+                self._show_shortcut_notice(sequence, notice)
+        if event.type() == QEvent.Type.Shortcut and not event.isAmbiguous():
+            shortcut_notice = getattr(self, "_shortcut_notice_actions", {}).get(obj)
+            if shortcut_notice:
+                self._show_shortcut_notice(*shortcut_notice)
         watched = {getattr(self, "part_nav_button", None), getattr(self, "part_nav_popup", None)}
         for btn in getattr(self, "part_nav_buttons", []):
             watched.add(btn)
@@ -10049,6 +10098,8 @@ class ItemSearchApp(QWidget):
         row.addWidget(self.project_tabs, 1)
         self.project_tabs.currentChanged.connect(self._switch_workspace_project)
         self.project_tabs.tabCloseRequested.connect(self._close_workspace_project)
+        self.project_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.project_tabs.customContextMenuRequested.connect(self._show_project_tab_context_menu)
 
         new_button = QToolButton(toolbar)
         new_button.setObjectName("nextWorkspaceNewButton")
@@ -10148,6 +10199,69 @@ class ItemSearchApp(QWidget):
         self.project_tabs.setTabText(index, title)
         self.project_tabs.setTabToolTip(index, title)
 
+    def _show_project_tab_context_menu(self, pos):
+        index = self.project_tabs.tabAt(pos)
+        if not (0 <= index < len(self._project_records)):
+            return
+        menu = QMenu(self)
+        action = menu.addAction("預覽專案圖片")
+        action.triggered.connect(lambda: self._preview_workspace_project_image(index))
+        menu.exec(self.project_tabs.mapToGlobal(pos))
+
+    def _preview_workspace_project_image(self, index):
+        try:
+            self.project_tabs.setCurrentIndex(index)
+            if getattr(self, "_active_project_index", None) != index:
+                self._switch_workspace_project(index)
+            self._project_image_damage_lines = None
+            self._calc_timer.stop()
+            if not self._perform_total_effect_update() or self._project_image_damage_lines is None:
+                raise ValueError("傷害計算未完成，無法產生預覽圖片")
+            record = self._project_records[index]
+            title = os.path.splitext(self._project_label(record.get("file"), record.get("name", "未命名")))[0]
+            notes = {}
+            request = self.last_core_effect_request
+            for slot in request.slots:
+                if not slot.note.strip():
+                    continue
+                try:
+                    parsed = parse_lua_effects_with_variables(
+                        slot.note, request.refine_inputs, request.get_values, slot.grade,
+                        unit_map, size_map, effect_map, hide_unrecognized=False,
+                        current_location_slot=slot.slot_id,
+                    )
+                    notes[slot.part_name] = "\n".join(str(line) for line in parsed if str(line).strip()) or slot.note
+                except Exception:
+                    notes[slot.part_name] = slot.note
+            report = project_image.build_report(self, title, self._project_image_damage_lines, notes,
+                                                app_version=Version, region=Server_area)
+            image = project_image.render_report(report)
+            dialog = QDialog(self)
+            dialog.setWindowTitle("專案圖片預覽 — " + title)
+            dialog.resize(1100, 850)
+            layout = QVBoxLayout(dialog)
+            class PreviewScrollArea(QScrollArea):
+                def __init__(self, source, parent=None):
+                    super().__init__(parent)
+                    self.source = QPixmap.fromImage(source)
+                    self.label = QLabel()
+                    self.setWidgetResizable(False)
+                    self.setWidget(self.label)
+                    self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+                def resizeEvent(self, event):
+                    super().resizeEvent(event)
+                    width = max(1, self.viewport().width())
+                    scaled = self.source.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+                    self.label.setPixmap(scaled)
+                    self.label.resize(scaled.size())
+
+            scroll = PreviewScrollArea(image, dialog)
+            layout.addWidget(scroll)
+            dialog.exec()
+        except Exception as exc:
+            QMessageBox.warning(self, "產生圖片預覽失敗", str(exc))
+
     def _workspace_mark_saved(self, file_path):
         """Called ONLY after a successful explicit user save."""
         if not hasattr(self, "project_tabs"):
@@ -10217,6 +10331,18 @@ class ItemSearchApp(QWidget):
             except Exception as exc:
                 QMessageBox.warning(self, "暫存工作空間失敗", str(exc))
 
+    @staticmethod
+    def _default_character_combat_state():
+        return {
+            "monster": {}, "monster_attack_element": 0,
+            "skill_weights": {}, "special": {},
+            "attack_element": 0,
+            "hp_percent": 100, "sp_percent": 100,
+            "use_logout_hpsp": False,
+            "damage_multiplier_percent": 100,
+            "betelgeuse_def": 0, "betelgeuse_soul": 0,
+        }
+
     def _blank_workspace_snapshot(self):
         """Build a clean project without inheriting equipment, cards, buffs or skills.
 
@@ -10249,10 +10375,9 @@ class ItemSearchApp(QWidget):
             "res": "0", "mdef": "0", "mdefc": "0", "mres": "0",
             "element_lv": "1",
         })
-        blank_build = CoreCharacterBuild.from_dict(data).with_combat_state({
-            "monster": {},
-            "monster_attack_element": 0,
-        })
+        blank_build = CoreCharacterBuild.from_dict(data).with_combat_state(
+            self._default_character_combat_state()
+        )
         return blank_build.to_dict(include_metadata=True)
 
     def _new_workspace_project(self):
@@ -11277,9 +11402,7 @@ class ItemSearchApp(QWidget):
 
         tabs.adjustSize()
 
-        QTimer.singleShot(50, lambda: (
-            tabs.repaint(),
-        ))
+        QTimer.singleShot(50, tabs, tabs.repaint)
 
     def update_all_notes_from_functions(self):
         for part_name, widgets in self.refine_inputs_ui.items():
@@ -11528,6 +11651,8 @@ class ItemSearchApp(QWidget):
                 job_bonus=tjob_bonus,
                 effect_dict=raw_effects,
             )
+
+            self._project_image_stat_breakdown = stat_breakdown
 
             for stat in stat_names:
                 values = stat_breakdown[stat]
@@ -12810,6 +12935,10 @@ class ItemSearchApp(QWidget):
 
             # 只有完整計算順利結束後才提交一次復原歷史。
             self._track_workspace_history()
+            if getattr(self, "_startup_initializing", False):
+                # Lua parsing registers the available functions during this
+                # first calculation, after the initial tab restoration.
+                self.update_function_selector()
             return True
 
         except Exception:
@@ -13081,7 +13210,10 @@ class ItemSearchApp(QWidget):
     def apply_character_build(self, build):
         if not isinstance(build, CoreCharacterBuild):
             build = CoreCharacterBuild.from_dict(build)
-        saved_data = build.to_legacy_dict()
+        # A project is a complete configuration, not a patch over the previous
+        # project. Older/partial files must clear fields they do not contain.
+        saved_data = CoreCharacterBuild.from_dict(self._blank_workspace_snapshot()).to_legacy_dict()
+        saved_data.update(build.to_legacy_dict())
         # 先驗證職業，避免復原失敗後所有 widget signal 被永久封鎖。
         job_value = saved_data.get("JOB")
         if job_value is not None and str(job_value).strip() and "JOB" in self.input_fields:
@@ -13112,8 +13244,10 @@ class ItemSearchApp(QWidget):
                                 break
                     if index >= 0:
                         field.setCurrentIndex(index)
+                    else:
+                        field.setCurrentIndex(0)
                 else:
-                    field.setText(val)
+                    field.setText(str(val))
 
         # 裝備與卡片欄位
         for part, info in self.refine_inputs_ui.items():
@@ -13513,6 +13647,10 @@ class ItemSearchApp(QWidget):
         if not isinstance(build, CoreCharacterBuild):
             build = CoreCharacterBuild.from_dict(build)
         state = dict(getattr(build, "combat_state", {}) or {})
+        defaults = self._default_character_combat_state()
+        for key, value in defaults.items():
+            if state.get(key) is None:
+                state[key] = value
         # 舊專案沒有 monster 欄位，應歸零而非殘留另一份專案的怪物。
         self._restore_monster_project_state(state.get("monster"))
 
@@ -13527,8 +13665,7 @@ class ItemSearchApp(QWidget):
                         index = widget.findData(int(value))
                     except (TypeError, ValueError):
                         pass
-                if index != -1:
-                    widget.setCurrentIndex(index)
+                widget.setCurrentIndex(index if index != -1 else 0)
             finally:
                 widget.blockSignals(previous)
 
@@ -13538,8 +13675,7 @@ class ItemSearchApp(QWidget):
             previous = widget.blockSignals(True)
             try:
                 index = widget.findText(str(value))
-                if index != -1:
-                    widget.setCurrentIndex(index)
+                widget.setCurrentIndex(index if index != -1 else 0)
             finally:
                 widget.blockSignals(previous)
 
@@ -13552,8 +13688,6 @@ class ItemSearchApp(QWidget):
                 widget.setText(str(max(0, int(weights.get(key, 0) or 0))))
             except (TypeError, ValueError):
                 widget.setText("0")
-        if not state:
-            return
         set_combo_data(getattr(self, "skill_box", None), state.get("skill_id"))
         if state.get("skill_level") is not None and getattr(self, "skill_LV_input", None) is not None:
             self.skill_LV_input.setText(str(state.get("skill_level")))
@@ -13608,8 +13742,6 @@ class ItemSearchApp(QWidget):
         }
         widgets = getattr(self, "special_checkboxes", {}) or {}
         for state_name, widget_name in checkbox_names.items():
-            if state_name not in special:
-                continue
             widget = widgets.get(widget_name)
             if widget is not None:
                 previous = widget.blockSignals(True)
@@ -16343,20 +16475,109 @@ class ItemSearchApp(QWidget):
         self.update_window_title()
         self.setup_menu()
         self._create_next_quick_toolbar()
+        self._shortcut_notice_label = QLabel(self)
+        self._shortcut_notice_label.setMargin(9)
+        self._shortcut_notice_label.setOpenExternalLinks(False)
+        self._shortcut_notice_label.linkActivated.connect(self._open_saved_project_image)
+        self._shortcut_notice_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._shortcut_notice_label.setStyleSheet(
+            "QLabel { background: palette(window); color: palette(window-text); "
+            "border: 1px solid palette(mid); border-radius: 6px; }"
+        )
+        self._shortcut_notice_label.hide()
+        self._shortcut_notice_flash = QVariantAnimation(self)
+        self._shortcut_notice_flash.setDuration(360)
+        self._shortcut_notice_flash.setStartValue(0.0)
+        self._shortcut_notice_flash.setKeyValueAt(0.5, 1.0)
+        self._shortcut_notice_flash.setEndValue(0.0)
+        self._shortcut_notice_flash.valueChanged.connect(self._set_shortcut_notice_border)
+        self._shortcut_notice_animation = QPropertyAnimation(self._shortcut_notice_label, b"pos", self)
+        self._shortcut_notice_animation.setDuration(300)
+        self._shortcut_notice_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._shortcut_notice_animation.finished.connect(self._finish_shortcut_notice_animation)
+        self._shortcut_notice_closing = False
+        self._shortcut_notice_timer = QTimer(self)
+        self._shortcut_notice_timer.setSingleShot(True)
+        self._shortcut_notice_timer.timeout.connect(self._hide_shortcut_notice)
         # A retry can reuse function definitions registered by the first attempt.
         # Populate only after the selector's dependent widgets all exist.
         self.update_function_selector()
-        # 視窗層快捷鍵：操作與上方復原／重做按鈕相同。
+        # 文字欄位優先處理自己的復原／重做；其他焦點使用配置歷史。
+        QApplication.instance().installEventFilter(self)
         self._workspace_shortcuts = []
-        for sequence, callback in (("Ctrl+Z", self._workspace_undo), ("Ctrl+Y", self._workspace_redo),
-                                   ("Ctrl+Shift+Z", self._workspace_redo)):
+        for sequence, action_name, callback in (("Ctrl+Z", "配置復原", self._workspace_undo),
+                                                ("Ctrl+Y", "配置重做", self._workspace_redo),
+                                                ("Ctrl+Shift+Z", "配置重做", self._workspace_redo)):
             shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.activated.connect(callback)
+            shortcut.activated.connect(
+                lambda seq=sequence, name=action_name, action=callback:
+                (self._show_shortcut_notice(seq, name), action())
+            )
             self._workspace_shortcuts.append(shortcut)
         
+    def _show_shortcut_notice(self, sequence, action_name, image_path=None):
+        label = getattr(self, "_shortcut_notice_label", None)
+        if label is not None:
+            was_visible = label.isVisible()
+            self._shortcut_notice_animation.stop()
+            self._shortcut_notice_flash.stop()
+            self._set_shortcut_notice_border(0.0)
+            self._shortcut_notice_closing = False
+            from html import escape
+            self._shortcut_notice_last_action = (sequence, action_name)
+            message = f"快捷鍵 {sequence}：{action_name}" if sequence else action_name
+            label.setProperty("savedImagePath", os.path.abspath(image_path) if image_path else None)
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not bool(image_path))
+            label.setToolTip(os.path.abspath(image_path) if image_path else "")
+            if image_path:
+                label.setTextFormat(Qt.TextFormat.RichText)
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+                label.setText(escape(message) + '　<a href="open-image">點這裡可以開啟圖片</a>')
+            else:
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+                label.setText(message)
+            label.adjustSize()
+            menu_bar = self.layout().menuBar()
+            top = menu_bar.geometry().bottom() + 8 if menu_bar is not None else 8
+            center_x = max(0, (self.width() - label.width()) // 2)
+            end = QPoint(center_x, top)
+            start = label.pos() if was_visible else QPoint(center_x, -label.height())
+            label.move(start)
+            label.show()
+            label.raise_()
+            self._shortcut_notice_animation.setStartValue(start)
+            self._shortcut_notice_animation.setEndValue(end)
+            self._shortcut_notice_animation.start()
+            self._shortcut_notice_timer.start(12000 if image_path else 4000)
+
+    def _hide_shortcut_notice(self):
+        self._shortcut_notice_animation.stop()
+        self._shortcut_notice_flash.stop()
+        self._set_shortcut_notice_border(0.0)
+        self._shortcut_notice_closing = True
+        self._shortcut_notice_animation.setStartValue(self._shortcut_notice_label.pos())
+        self._shortcut_notice_animation.setEndValue(
+            QPoint(self._shortcut_notice_label.x(), -self._shortcut_notice_label.height())
+        )
+        self._shortcut_notice_animation.start()
+
+    def _finish_shortcut_notice_animation(self):
+        if self._shortcut_notice_closing:
+            self._shortcut_notice_label.hide()
+        else:
+            self._shortcut_notice_flash.start()
+
+    def _set_shortcut_notice_border(self, strength):
+        border = "highlight" if strength >= 0.5 else "mid"
+        self._shortcut_notice_label.setStyleSheet(
+            "QLabel { background: palette(window); color: palette(window-text); "
+            f"border: 1px solid palette({border}); border-radius: 6px; }}"
+        )
     
     def setup_menu(self):
         menubar = QMenuBar(self)
+        self._shortcut_notice_actions = {}
 
         # === 檔案選單 ===
         file_menu = menubar.addMenu(tr("menu.file"))
@@ -16379,6 +16600,11 @@ class ItemSearchApp(QWidget):
         save_as_action.setShortcut("Ctrl+Shift+S")
         save_as_action.triggered.connect(self.save_as_file)
         file_menu.addAction(save_as_action)
+
+        for action, sequence, name in ((open_action, "Ctrl+O", "開啟檔案"),
+                                       (save_action, "Ctrl+S", "儲存"),
+                                       (save_as_action, "Ctrl+Shift+S", "另存新檔")):
+            self._shortcut_notice_actions[action] = (sequence, name)
 
         ROC_save_as_action = QAction(tr("menu.save_as_roc"), self)
         ROC_save_as_action.triggered.connect(
@@ -17019,15 +17245,33 @@ class ItemSearchApp(QWidget):
                         notes[slot.part_name] = "\n".join(str(line) for line in parsed if str(line).strip()) or slot.note
                     except Exception:
                         notes[slot.part_name] = slot.note
-                project_image.save_project(file_path, data, project_image.build_report(self, title, self._project_image_damage_lines, notes))
+                project_image.save_project(file_path, data, project_image.build_report(self, title, self._project_image_damage_lines, notes, app_version=Version, region=Server_area))
             else:
                 self._atomic_json_write(file_path, data)
             self.current_file = file_path
             self.update_window_title()
             self._workspace_mark_saved(file_path)
+            if file_path.lower().endswith(".png"):
+                self._show_project_image_saved_notice(file_path)
         except Exception as e:
             QMessageBox.critical(self, tr("message.title.save_failed"), tr("message.file_save_failed", error=e))
 
+
+    def _show_project_image_saved_notice(self, file_path):
+        label = getattr(self, "_shortcut_notice_label", None)
+        if label is None:
+            return
+        sequence, name = getattr(self, "_shortcut_notice_last_action", ("", ""))
+        if label.isHidden() or getattr(self, "_shortcut_notice_closing", False) or sequence not in ("Ctrl+S", "Ctrl+Shift+S"):
+            sequence, name = "", "圖片已儲存"
+        self._show_shortcut_notice(sequence, name, image_path=file_path)
+
+    def _open_saved_project_image(self, link):
+        label = getattr(self, "_shortcut_notice_label", None)
+        path = label.property("savedImagePath") if label is not None else None
+        if link == "open-image" and path:
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+                QMessageBox.warning(self, "開啟圖片失敗", "無法開啟圖片，請至儲存位置查看。")
 
     def save_file(self):
         if not self.current_file:
