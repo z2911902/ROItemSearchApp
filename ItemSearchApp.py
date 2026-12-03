@@ -6987,7 +6987,7 @@ class MovableWorkspaceTabBar(QTabBar):
         self.setAutoHide(False)
         self.setMovable(False)  # 跨欄與同欄都由同一套拖放邏輯處理。
         self.setExpanding(False)
-        self.setUsesScrollButtons(True)
+        self.setUsesScrollButtons(False)
         self.setElideMode(Qt.TextElideMode.ElideRight)
         self.setMinimumHeight(30)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -14345,6 +14345,7 @@ class ItemSearchApp(QWidget):
         # 1. 建立分頁元件
         tab_widget = MovableWorkspaceTabWidget()
         tab_widget.setObjectName("leftWorkspaceTabs")
+        tab_widget.tabBar().setUsesScrollButtons(False)
         # 2. 為每個分頁建立 ScrollArea → 放內容
         # === 分頁1：角色能力值 ===
         char_scroll = QScrollArea()
