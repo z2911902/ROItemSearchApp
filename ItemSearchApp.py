@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.3-261202"
+Version = "v0.10.4-261203"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -86,6 +86,7 @@ from PySide6.QtGui import (
     QPixmap,
     QShortcut,
     QTextCursor,
+    QTextDocument,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -114,6 +115,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressDialog,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -263,6 +265,10 @@ from ro_core import (
     raising_stats,
     parse_lub_file as core_parse_lub_file,
     resolve_name_conflicts,
+    iteminfo_slot_error,
+    iteminfo_restriction,
+    iteminfo_name_slot_error,
+    iteminfo_card_target_part,
     parse_equipment_blocks as core_parse_equipment_blocks,
     CoreDependencies,
     CORE_LUA_DEPENDENCY_NAMES,
@@ -804,6 +810,7 @@ class InitWorker(QThread):
     done_signal = Signal(object)
     error_signal = Signal(str)
     downloading_signal = Signal(bool)
+    file_progress_signal = Signal(str, object, object, str)
 
     def __init__(self, config=None):
         super().__init__()
@@ -826,6 +833,7 @@ class InitWorker(QThread):
                 log=log, cancelled=self.isInterruptionRequested,
                 download_source=self.download_source,
                 downloading=self.downloading_signal.emit,
+                file_progress=self.file_progress_signal.emit,
             ).load()
             if not self.isInterruptionRequested():
                 self.done_signal.emit(data)
@@ -954,6 +962,16 @@ class GoogleTranslateWorker(QThread):
             self.translated_signal.emit(self.item_id, self.cache_key, translated)
         except Exception as exc:
             self.error_signal.emit(self.item_id, str(exc))
+
+
+class DownloadFileItem(QTableWidgetItem):
+    def __init__(self, filename, order):
+        super().__init__(filename)
+        self.order = order
+        self.sort_key = (1, order)
+
+    def __lt__(self, other):
+        return self.sort_key < other.sort_key
 
 
 def add_download_source_selector(dialog):
@@ -7245,6 +7263,124 @@ class ComboPopupWidthFilter(QObject):
             pass  # The combo may have been deleted during page switching.
 
 
+class CalculationStatusLabel(QLabel):
+    """Show calculation failures immediately in a floating, non-modal card."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.error_message = ""
+        self.error_card = None
+        self._card_owner = None
+
+    def set_error_message(self, message):
+        self.error_message = str(message or "").strip()
+        self.setAccessibleDescription(self.error_message)
+        self.setCursor(Qt.PointingHandCursor if self.error_message else Qt.ArrowCursor)
+        if not self.error_message:
+            if self.error_card is not None:
+                self.error_card.hide()
+            return
+        self.show_error_card()
+
+    def show_error_card(self):
+        if not self.error_message or not self.isVisible():
+            return
+        if self.error_card is None:
+            card = QFrame(self, Qt.Tool | Qt.FramelessWindowHint)
+            card.setAttribute(Qt.WA_ShowWithoutActivating)
+            card.setObjectName("calculationErrorCard")
+            card.setStyleSheet(
+                "QFrame#calculationErrorCard { background: palette(tool-tip-base);"
+                " color: palette(tool-tip-text); border: 1px solid palette(mid); border-radius: 8px; }"
+            )
+            layout = QVBoxLayout(card)
+            layout.setContentsMargins(12, 10, 12, 12)
+            header = QHBoxLayout()
+            title = QLabel("計算失敗原因", card)
+            font = QFont(self.font())
+            font.setBold(True)
+            title.setFont(font)
+            header.addWidget(title)
+            header.addStretch()
+            close = QToolButton(card)
+            close.setText("×")
+            close.setAccessibleName("關閉計算錯誤")
+            close.setAutoRaise(True)
+            close.clicked.connect(card.hide)
+            header.addWidget(close)
+            layout.addLayout(header)
+            self.error_card_body = QTextEdit(card)
+            self.error_card_body.setReadOnly(True)
+            self.error_card_body.setFrameShape(QFrame.NoFrame)
+            self.error_card_body.setStyleSheet("background: transparent; color: palette(tool-tip-text);")
+            self.error_card_body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            layout.addWidget(self.error_card_body)
+            self.error_card = card
+        screen = self.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry()
+        width = min(600, max(240, available.width() - 24))
+        self.error_card.setFixedWidth(width)
+        self.error_card.ensurePolished()
+        self.error_card_body.ensurePolished()
+        self.error_card_body.setPlainText(self.error_message)
+        # A hidden QTextEdit initially lays out against its old, narrow viewport.
+        # Measure independently so first opening and reopening have the same size.
+        measurement = QTextDocument()
+        measurement.setDefaultFont(self.error_card_body.font())
+        measurement.setDocumentMargin(self.error_card_body.document().documentMargin())
+        measurement.setPlainText(self.error_message)
+        measurement.setTextWidth(width - 48)
+        height = math.ceil(measurement.size().height()) + 16
+        self.error_card_body.setFixedHeight(min(300, height))
+        layout = self.error_card.layout()
+        layout.invalidate()
+        self.error_card.setFixedHeight(layout.totalSizeHint().height())
+        layout.activate()
+        owner = self.window()
+        if owner is not self and owner is not self._card_owner:
+            if self._card_owner is not None:
+                self._card_owner.removeEventFilter(self)
+            owner.installEventFilter(self)
+            self._card_owner = owner
+        self._position_error_card()
+        self.error_card.show()
+        self.error_card.raise_()
+
+    def _position_error_card(self):
+        available = self.screen().availableGeometry()
+        anchor = self.mapToGlobal(QPoint(self.width(), self.height() + 6))
+        card = self.error_card
+        x = max(available.left(), min(anchor.x() - card.width(), available.right() - card.width() + 1))
+        y = anchor.y()
+        if y + card.height() > available.bottom() + 1:
+            y = self.mapToGlobal(QPoint(0, 0)).y() - card.height() - 6
+        y = max(available.top(), min(y, available.bottom() - card.height() + 1))
+        card.move(x, y)
+
+    def eventFilter(self, watched, event):
+        if watched is self._card_owner and self.error_card is not None:
+            if event.type() in (QEvent.Move, QEvent.Resize) and self.error_card.isVisible():
+                self._position_error_card()
+            elif event.type() == QEvent.Hide:
+                self.error_card.hide()
+        return super().eventFilter(watched, event)
+
+    def mousePressEvent(self, event):
+        if self.error_message:
+            self.show_error_card()
+        super().mousePressEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.error_message:
+            QTimer.singleShot(0, self.show_error_card)
+
+    def hideEvent(self, event):
+        if self.error_card is not None:
+            self.error_card.hide()
+        super().hideEvent(event)
+
+
 class ItemSearchApp(QWidget):
 
     def _parse_buff_ids(self, raw_buff) -> set[str]:
@@ -7799,6 +7935,11 @@ class ItemSearchApp(QWidget):
         enchant_name = str(enchant_name or "").strip()
         if not equipment_name or not enchant_name:
             report("裝備名稱或附魔名稱為空，無法套用。")
+            return
+
+        error = self._iteminfo_selection_error(part_name, "裝備", equipment_name, strict=True)
+        if error:
+            report(error)
             return
 
         self.clear_global_state()
@@ -10565,18 +10706,18 @@ class ItemSearchApp(QWidget):
                 session = json.load(f)
             projects = session.get("projects")
             if not isinstance(projects, list) or not projects or len(projects) > 40:
-                return
+                raise ValueError("工作階段專案清單格式不正確或超出可還原數量。")
             restored = []
             for i, item in enumerate(projects):
                 if not isinstance(item, dict):
-                    continue
+                    raise ValueError(f"第 {i + 1} 個暫存專案格式不正確。")
                 data = item.get("data")
                 file_path = item.get("file")
                 # 無快照時可由原 JSON 還原；原 JSON 缺失則不建立空白分頁。
                 if not isinstance(data, dict) and file_path and os.path.isfile(file_path):
                     data = project_image.read_project(file_path)
                 if not isinstance(data, dict):
-                    continue
+                    raise ValueError(f"第 {i + 1} 個暫存專案缺少可還原的配置。")
                 saved_hash = item.get("saved_hash")
                 if "saved_hash" not in item and file_path and os.path.isfile(file_path):
                     try:
@@ -10596,7 +10737,7 @@ class ItemSearchApp(QWidget):
                                  "redo": valid_history("redo"),
                                  "saved_hash": saved_hash})
             if not restored:
-                return
+                raise ValueError("工作階段沒有可還原的配置。")
             active = min(max(int(session.get("active", 0)), 0), len(restored)-1)
             self._project_switching = True
             self.project_tabs.blockSignals(True)
@@ -10614,8 +10755,11 @@ class ItemSearchApp(QWidget):
             self._active_project_index = active
             self._load_workspace_record(restored[active])
             self._update_history_controls()
+            return True
         except Exception as exc:
-            print(f"恢復工作空間失敗：{exc}")
+            # A failed restore must never become a ready blank workspace which
+            # can overwrite the original session on close.
+            raise RuntimeError(f"恢復工作空間失敗，原暫存已保留：{exc}") from exc
 
     def _load_workspace_record(self, record):
         self._history_lock = True
@@ -12707,6 +12851,7 @@ class ItemSearchApp(QWidget):
             hide_magical=False,
             show_source=self.show_combo_source_checkbox.isChecked(),
             sort_mode=self.sort_mode_combo.currentText(),
+            ignore_slot_restrictions=self._force_all_items_enabled(),
         )
 
     def display_all_effects(self):
@@ -12927,6 +13072,8 @@ class ItemSearchApp(QWidget):
 
             if hasattr(self, "calc_status_label"):
                 self.calc_status_label.setText("✓ 已更新")
+                self.calc_status_label.setToolTip("")
+                self.calc_status_label.set_error_message("")
 
             # 等待計算完成後儲存比較基準
             if getattr(self, "_pending_save_compare_base", False):
@@ -12941,9 +13088,11 @@ class ItemSearchApp(QWidget):
                 self.update_function_selector()
             return True
 
-        except Exception:
+        except Exception as exc:
             if hasattr(self, "calc_status_label"):
                 self.calc_status_label.setText("⚠ 計算失敗")
+                reason = str(exc).strip() or f"{type(exc).__name__}（未提供錯誤訊息）"
+                self.calc_status_label.set_error_message(reason)
             self._pending_save_compare_base = False
             raise
         finally:
@@ -13214,6 +13363,8 @@ class ItemSearchApp(QWidget):
         # project. Older/partial files must clear fields they do not contain.
         saved_data = CoreCharacterBuild.from_dict(self._blank_workspace_snapshot()).to_legacy_dict()
         saved_data.update(build.to_legacy_dict())
+        # Restore user inputs even when their calculation is invalid. Slot
+        # validation belongs to calculation, never to loading/saving a project.
         # 先驗證職業，避免復原失敗後所有 widget signal 被永久封鎖。
         job_value = saved_data.get("JOB")
         if job_value is not None and str(job_value).strip() and "JOB" in self.input_fields:
@@ -13371,8 +13522,15 @@ class ItemSearchApp(QWidget):
 
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        
-        
+
+        candidate = {f"{part}_equip": data.get("equip", "")}
+        candidate.update({f"{part}_card{i + 1}": name
+                          for i, name in enumerate(data.get("cards", []))})
+        errors = self._iteminfo_project_errors(candidate)
+        if errors:
+            QMessageBox.warning(self, "裝備部位不符", "\n".join(errors))
+            return
+
         info["preset_input"].setText(preset_name)#讀取檔名傳入名稱
         
         info["equip"].setText(data.get("equip", ""))
@@ -13448,6 +13606,56 @@ class ItemSearchApp(QWidget):
                 self.load_preset(part_name, selected)
 
 
+    def _iteminfo_selection_error(self, part_name, field_type, item_name, *, item_id=None, strict=False, equipment_name=None):
+        """Validate original iteminfo data, independent of translated UI text."""
+        if self._force_all_items_enabled():
+            return ""
+        name = str(item_name or "").strip()
+        if not name:
+            return ""
+        parsed = getattr(self, "parsed_items", {}) or {}
+        signature = (id(parsed), len(parsed))
+        if getattr(self, "_iteminfo_name_index_signature", None) != signature:
+            by_name = {}
+            for item in parsed.values():
+                by_name.setdefault(str(item.get("name", "")).strip(), []).append(item)
+            self._iteminfo_name_index = by_name
+            self._iteminfo_name_index_signature = signature
+        selected = parsed.get(item_id)
+        items = ([selected] if selected and str(selected.get("name", "")).strip() == name
+                 else self._iteminfo_name_index.get(name, []))
+        if not items:
+            name_error = iteminfo_name_slot_error(name, part_name, field_type)
+            if name_error is not None:
+                return name_error
+            if strict and field_type == "裝備" and part_name not in ("符文石碑", "寵物蛋", "技能"):
+                return f"找不到「{name}」的 iteminfo 部位資料。"
+            return ""
+        if equipment_name is None:
+            equip_input = self.refine_inputs_ui.get(part_name, {}).get("equip")
+            equipment_name = equip_input.text().strip() if equip_input is not None else ""
+        equipped_item = next(iter(self._iteminfo_name_index.get(str(equipment_name).strip(), ())), None)
+        for item in items:
+            error = iteminfo_slot_error(item, part_name, field_type, strict=strict, equipped_item=equipped_item)
+            if error:
+                return error
+        return ""
+
+    def _iteminfo_project_errors(self, saved_data):
+        errors = []
+        for part_name in self.refine_inputs_ui:
+            selections = [("裝備", saved_data.get(f"{part_name}_equip", ""))]
+            selections.extend((f"卡片{i}", saved_data.get(f"{part_name}_card{i}", ""))
+                              for i in range(1, 5))
+            for field_type, name in selections:
+                error = self._iteminfo_selection_error(
+                    part_name, field_type, name,
+                    equipment_name=saved_data.get(f"{part_name}_equip", ""),
+                )
+                if error:
+                    errors.append(f"{part_name}／{field_type}「{name}」：{error}")
+        return errors
+
     def apply_selected_equip(self):
 
         if not self.current_edit_part:
@@ -13466,6 +13674,14 @@ class ItemSearchApp(QWidget):
             return
 
         ui = self.refine_inputs_ui[part_name]
+
+        error = self._iteminfo_selection_error(
+            part_name, field_type, selected_item,
+            item_id=self.result_box.currentData(), strict=True,
+        )
+        if error:
+            QMessageBox.warning(self, "裝備部位不符", f"{part_name}／{field_type}「{selected_item}」：{error}")
+            return
 
         if field_type == "裝備":
             ui["equip"].setText(selected_item)
@@ -14742,7 +14958,7 @@ class ItemSearchApp(QWidget):
                     # 再直接定位目前欄位中的裝備；不把物品名稱寫進搜尋欄。
                     self._select_item_in_search_by_name(text)
                 else:
-                    # 空欄位時清空查詢欄；若目前已是完整清單就不重建，避免無謂卡頓。
+                    # 空欄位也要依新部位重建，不能沿用上一個欄位的候選清單。
                     if hasattr(self, "_item_search_timer"):
                         self._item_search_timer.stop()
                     was_blocked = self.search_input.blockSignals(True)
@@ -14751,14 +14967,7 @@ class ItemSearchApp(QWidget):
                     finally:
                         self.search_input.blockSignals(was_blocked)
 
-                    self._ensure_item_search_index()
-                    full_list_loaded = (
-                        self.result_box.count() == len(self._item_search_index)
-                        and len(getattr(self, "filtered_items", {})) == len(self._item_search_index)
-                    )
-                    if not full_list_loaded:
-                        self._last_item_search_text = None
-                        self.update_combobox(initial=True)
+                    self.update_combobox()
 
 
                 QLineEdit.mousePressEvent(input_field, event)
@@ -15082,6 +15291,7 @@ class ItemSearchApp(QWidget):
             equip_layout.addWidget(part_container)
 
             self.refine_inputs_ui[part_name] = part_ui
+            equip_input.textChanged.connect(self._schedule_item_search)
             equip_input.textChanged.connect(
                 lambda text, p=part_name: self._update_enchant_button_for_part(p, text)
             )
@@ -15345,7 +15555,15 @@ class ItemSearchApp(QWidget):
             layout.addLayout(row)
 
         # 使用函式新增橫向排列項目
-        add_labeled_row(middle_layout, "查詢關鍵字", self.search_input)
+        search_widget = QWidget()
+        search_row = QHBoxLayout(search_widget)
+        search_row.setContentsMargins(0, 0, 0, 0)
+        search_row.addWidget(self.search_input, 1)
+        self.force_all_items_checkbox = QCheckBox("搜尋全部物品並強制計算")
+        self.force_all_items_checkbox.setToolTip("搜尋全部已載入物品並強制計算，略過部位、左右、寵物蛋與服飾石名稱限制。")
+        self.force_all_items_checkbox.toggled.connect(self._on_force_all_items_toggled)
+        search_row.addWidget(self.force_all_items_checkbox)
+        add_labeled_row(middle_layout, "查詢關鍵字", search_widget)
         add_labeled_row(middle_layout, "符合項目", self.result_box)
         
         # 物品下拉選單右側提供 Divine Pride 外部資料連結。
@@ -15574,7 +15792,7 @@ class ItemSearchApp(QWidget):
 
         sim_effect_title_layout.addStretch()
 
-        self.calc_status_label = QLabel("")
+        self.calc_status_label = CalculationStatusLabel("")
         self.calc_status_label.setMinimumWidth(120)
         self.calc_status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         sim_effect_title_layout.addWidget(self.calc_status_label)
@@ -17292,6 +17510,7 @@ class ItemSearchApp(QWidget):
             self.trigger_total_effect_update()
         except Exception as e:
             QMessageBox.critical(self, tr("message.title.error"), tr("message.load_failed", error=str(e)))
+            return
         # ★★★ 讀取成功 → 刪除 JSON 檔 ★★★
         try:
             os.remove(file_path)
@@ -17450,6 +17669,9 @@ class ItemSearchApp(QWidget):
         self.global_grade_combo.setVisible(True)
         self._set_enchant_tool_target()
         self._set_lapine_upgrade_tool_target()
+        self._schedule_item_search()
+        self._last_calc_state = None
+        self.trigger_total_effect_update()
 
 
     def set_edit_lock(self, part_name, field_name):
@@ -17459,6 +17681,7 @@ class ItemSearchApp(QWidget):
         self.global_refine_input.setVisible(False)
         self.global_grade_combo.setVisible(False)
         self.trigger_total_effect_update()
+        self._schedule_item_search()
 
 
     def _description_translation_cache_path(self) -> str:
@@ -17856,6 +18079,22 @@ class ItemSearchApp(QWidget):
                 ),
             )
 
+    def _force_all_items_enabled(self):
+        checkbox = getattr(self, "force_all_items_checkbox", None)
+        return checkbox is not None and checkbox.isChecked()
+
+    def _on_force_all_items_toggled(self, checked):
+        if hasattr(self, "_item_search_timer"):
+            self._item_search_timer.stop()
+        self._last_calc_state = None
+        try:
+            # Search selection only updates the preview. The complete pipeline
+            # below must own validation and its calculation-error card.
+            self.update_combobox(initial=True, refresh_total_effects=False)
+        finally:
+            self.clear_global_state()
+            self.trigger_total_effect_update()
+
     def _schedule_item_search(self, *_args):
         """延遲物品搜尋，快速輸入 / Backspace 時只執行最後一次查詢。"""
         if hasattr(self, "_item_search_timer"):
@@ -17878,8 +18117,48 @@ class ItemSearchApp(QWidget):
         equipment_data = getattr(self, "equipment_data", {}) or {}
 
         self._item_search_index = build_item_search_index(parsed_items, equipment_data)
+        self._all_item_search_index = build_item_search_index(parsed_items, parsed_items)
         self._item_search_index_signature = self._item_search_source_signature_value()
+        self._all_item_search_index_signature = self._item_search_index_signature
         self._last_item_search_text = None
+        self._last_item_search_target = None
+        self._last_item_search_force_all = None
+
+    def _item_search_edit_target(self):
+        if self._force_all_items_enabled():
+            return None
+        current = getattr(self, "current_edit_part", None)
+        if not current or " - " not in current:
+            return None
+        part, field = current.rsplit(" - ", 1)
+        if part not in refine_parts or part in ("符文石碑", "技能"):
+            return None
+        if part == "寵物蛋" and field != "裝備":
+            return None
+        if field != "裝備" and not field.startswith("卡片"):
+            return None
+        if part == "左手(盾牌)" and field.startswith("卡片"):
+            equip_input = getattr(self, "refine_inputs_ui", {}).get(part, {}).get("equip")
+            equipment_name = equip_input.text().strip() if equip_input is not None else ""
+            equipped_item = next((item for item in getattr(self, "parsed_items", {}).values()
+                                  if str(item.get("name", "")).strip() == equipment_name), None)
+            part = iteminfo_card_target_part(part, equipped_item)
+        return part, field
+
+    def _item_matches_search_target(self, item, target):
+        if target is None:
+            return True
+        part, field = target
+        name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part, field)
+        if name_error is not None:
+            return not name_error
+        if field.startswith("卡片"):
+            # Card fields also hold enchants, but materials/consumables are not
+            # candidates merely because their descriptions lack card metadata.
+            kind, _parts = iteminfo_restriction(item)
+            if kind not in ("card", "enchant"):
+                return False
+        return not iteminfo_slot_error(item, part, field, strict=True)
 
     def _ensure_item_search_index(self):
         current_signature = self._item_search_source_signature_value()
@@ -17888,9 +18167,14 @@ class ItemSearchApp(QWidget):
             or not hasattr(self, "_item_search_index")
         ):
             self.rebuild_item_search_index()
+        if (self._force_all_items_enabled()
+                and getattr(self, "_all_item_search_index_signature", None) != current_signature):
+            parsed_items = getattr(self, "parsed_items", {}) or {}
+            self._all_item_search_index = build_item_search_index(parsed_items, parsed_items)
+            self._all_item_search_index_signature = current_signature
 
     def _select_item_in_search_by_name(self, item_name):
-        """維持原本裝備欄定位方式：查詢欄清空，完整清單中直接選中指定裝備。"""
+        """清空查詢欄，於目前部位允許的清單中定位已選道具。"""
         name = str(item_name or "").strip()
         if not name:
             return False
@@ -17905,13 +18189,11 @@ class ItemSearchApp(QWidget):
         name_folded = name.casefold()
 
         # 從完整索引找出目前裝備，不依賴當下篩選結果。
-        for item_id, item, _searchable_text, _display_text in self._item_search_index:
+        search_index = self._all_item_search_index if self._force_all_items_enabled() else self._item_search_index
+        for item_id, item, _searchable_text, _display_text in search_index:
             if str(item.get("name", "")).strip().casefold() == name_folded:
                 target_item_id = item_id
                 break
-
-        if target_item_id is None:
-            return False
 
         # 維持舊版 UX：點已裝備欄位時搜尋欄是空白，不顯示物品名稱。
         search_was_blocked = self.search_input.blockSignals(True)
@@ -17920,23 +18202,10 @@ class ItemSearchApp(QWidget):
         finally:
             self.search_input.blockSignals(search_was_blocked)
 
-        # 如果目前本來就是完整清單，直接定位即可，不需要清空/重建整個 QComboBox。
-        full_list_loaded = (
-            self.result_box.count() == len(self._item_search_index)
-            and len(getattr(self, "filtered_items", {})) == len(self._item_search_index)
-        )
-        if full_list_loaded:
-            index = self.result_box.findData(target_item_id)
-            if index >= 0:
-                self.result_box.setCurrentIndex(index)
-                return True
+        self.update_combobox(preferred_item_id=target_item_id)
+        return target_item_id is not None and self.result_box.findData(target_item_id) >= 0
 
-        # 否則立即恢復完整清單並選中該裝備，不等待 120ms debounce。
-        self._last_item_search_text = None
-        self.update_combobox(initial=True, preferred_item_id=target_item_id)
-        return True
-
-    def update_combobox(self, initial=False, preferred_item_id=None):
+    def update_combobox(self, initial=False, preferred_item_id=None, *, refresh_total_effects=True):
         """使用預建索引搜尋，並整批更新 QComboBox，避免逐字輸入造成 UI 卡頓。
 
         preferred_item_id 用於程式主動定位某件裝備時，確保搜尋結果完成後
@@ -17945,14 +18214,24 @@ class ItemSearchApp(QWidget):
         self._ensure_item_search_index()
 
         keyword_text = self.search_input.text().strip().casefold()
+        target = self._item_search_edit_target()
+        force_all = self._force_all_items_enabled()
 
         # 相同關鍵字不重建結果；initial=True 用於資料重載/初始化時強制刷新。
         if (
             not initial
             and getattr(self, "_last_item_search_text", None) == keyword_text
+            and getattr(self, "_last_item_search_target", None) == target
+            and getattr(self, "_last_item_search_force_all", None) == force_all
         ):
+            if preferred_item_id is not None:
+                index = self.result_box.findData(preferred_item_id)
+                if index >= 0:
+                    self.result_box.setCurrentIndex(index)
             return
         self._last_item_search_text = keyword_text
+        self._last_item_search_target = target
+        self._last_item_search_force_all = force_all
 
         keywords = keyword_text.split()
         previous_item_id = self.result_box.currentData()
@@ -17960,8 +18239,11 @@ class ItemSearchApp(QWidget):
 
         # 無論搜尋欄是否為空，都從完整索引建立結果；不限制前 500 筆。
         # 搜尋字串本身已在 rebuild_item_search_index() 預先建立，避免每次重組 description。
-        for item_id, item, searchable_text, display_text in self._item_search_index:
+        search_index = self._all_item_search_index if force_all else self._item_search_index
+        for item_id, item, searchable_text, display_text in search_index:
             if keywords and not all(keyword in searchable_text for keyword in keywords):
+                continue
+            if not self._item_matches_search_target(item, target):
                 continue
 
             matches.append((item_id, item, display_text))
@@ -18001,11 +18283,19 @@ class ItemSearchApp(QWidget):
 
         # 批次更新完成後，只執行一次原本由 currentIndexChanged 負責的 UI 更新。
         if self.result_box.count() > 0:
-            self.display_item_info()
+            self.display_item_info(refresh_total_effects=refresh_total_effects)
             self.update_total_effect_display()
             self.update_divine_pride_button()
             self.update_translate_description_button()
         else:
+            # Do not leave a previously selected (now disallowed) item available
+            # in the Apply field when this slot has no matching candidates.
+            for name in ("name_field", "kr_name_field", "slot_field", "desc_text",
+                         "equip_text", "sim_effect_text"):
+                field = getattr(self, name, None)
+                if field is not None:
+                    field.clear()
+            self._last_displayed_item_id = None
             self.update_divine_pride_button()
             self.update_translate_description_button()
 
@@ -18729,6 +19019,21 @@ class DesktopStartupController(QObject):
         loading.download_source_label.setVisible(show_download_source)
         loading.download_source_combo.setVisible(show_download_source)
         loading.download_source_combo.currentIndexChanged.connect(self._select_download_source)
+        self.download_rows = {}
+        self.download_status = {}
+        self._download_collapsed_size = None
+        self.download_table = QTableWidget(0, 3, loading)
+        self.download_table.setHorizontalHeaderLabels(["檔案", "進度", "狀態"])
+        self.download_table.verticalHeader().hide()
+        self.download_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        header = self.download_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        header.resizeSection(1, 120)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        self.download_table.setFixedHeight(210)
+        loading.layout().addWidget(self.download_table)
+        self.download_table.hide()
         self.failure_actions = QWidget(loading)
         actions = QHBoxLayout(self.failure_actions)
         actions.setContentsMargins(0, 0, 0, 0)
@@ -18747,6 +19052,71 @@ class DesktopStartupController(QObject):
         self.failure_actions.hide()
         loading.installEventFilter(self)
 
+    @Slot(str, object, object, str)
+    def _file_progress(self, filename, downloaded, total, status):
+        self.download_status[filename] = status
+        if filename not in self.download_rows:
+            row = self.download_table.rowCount()
+            self.download_table.insertRow(row)
+            self.download_table.setItem(row, 0, DownloadFileItem(filename, len(self.download_rows)))
+            self.download_table.item(row, 0).setToolTip(filename)
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            self.download_table.setCellWidget(row, 1, bar)
+            self.download_table.setItem(row, 2, QTableWidgetItem())
+            self.download_rows[filename] = row
+        row = self.download_rows[filename]
+        bar = self.download_table.cellWidget(row, 1)
+        terminal = status == "完成" or status == "已取消" or status.startswith("失敗")
+        if status == "完成":
+            bar.setRange(0, 100)
+            bar.setValue(100)
+        elif total > 0:
+            bar.setRange(0, 100)
+            bar.setValue(min(99, int(downloaded * 100 / total)))
+        elif not terminal and (status.startswith("連線中") or status.startswith("下載中") or status == "驗證中"):
+            bar.setRange(0, 0)
+        else:
+            bar.setRange(0, 100)
+            bar.setValue(0)
+        details = status
+        if downloaded:
+            details += f"｜{downloaded / 1024:,.1f} KB"
+            if total:
+                details += f" / {total / 1024:,.1f} KB"
+        item = self.download_table.item(row, 2)
+        item.setText(details)
+        item.setToolTip(details)
+        file_item = self.download_table.item(row, 0)
+        priority = (3 if status == "完成" else 2 if terminal
+                    else 1 if status == "等待下載" else 0)
+        sort_key = (priority, file_item.order)
+        if file_item.sort_key != sort_key:
+            file_item.sort_key = sort_key
+            self.download_table.sortItems(0, Qt.AscendingOrder)
+            self.download_rows = {self.download_table.item(index, 0).text(): index
+                                  for index in range(self.download_table.rowCount())}
+        if self.download_table.isHidden():
+            self._download_collapsed_size = self.loading.size()
+            self.download_table.show()
+            self.loading.resize(self._download_collapsed_size.width(),
+                                self._download_collapsed_size.height() + self.download_table.height()
+                                + self.loading.layout().spacing())
+
+    def _collapse_download_progress(self):
+        self.download_table.hide()
+        if self._download_collapsed_size is not None:
+            self.loading.layout().activate()
+            self.loading.resize(self._download_collapsed_size)
+            self._download_collapsed_size = None
+
+    @Slot(bool)
+    def _set_downloading(self, active):
+        self.loading.download_source_combo.setEnabled(active)
+        if not active and self.download_status and all(
+                status == "完成" for status in self.download_status.values()):
+            self._collapse_download_progress()
+
     @Slot(int)
     def _select_download_source(self, index):
         if self.worker is not None:
@@ -18763,13 +19133,18 @@ class DesktopStartupController(QObject):
         self._error = None
         self._cancelled = False
         self.failure_actions.hide()
+        self.download_rows.clear()
+        self.download_status.clear()
+        self.download_table.setRowCount(0)
+        self._collapse_download_progress()
         self.loading.download_source_combo.setEnabled(False)
         self.loading.update_progress("正在檢查並載入必要資料...")
         self.loading.append_text("正在檢查並載入必要資料...")
         self.worker = self.worker_factory(config=self.config)
         self.worker.download_source.select(self.loading.download_source_combo.currentData())
         self.worker.setParent(self)
-        self.worker.downloading_signal.connect(self.loading.download_source_combo.setEnabled)
+        self.worker.downloading_signal.connect(self._set_downloading)
+        self.worker.file_progress_signal.connect(self._file_progress)
         self.worker.log_signal.connect(self.loading.append_text)
         self.worker.progress_signal.connect(self.loading.update_progress)
         self.worker.done_signal.connect(self._store_data)
@@ -18826,15 +19201,25 @@ class DesktopStartupController(QObject):
         self.loading.update_progress("正在還原工作階段並完成首次計算...")
         self.loading.repaint()
         window._startup_initializing = True
+        initial_calculation_ok = False
         try:
-            window._restore_workspace_session()
+            restored_configuration = bool(window._restore_workspace_session())
             window._calc_timer.stop()
-            if not window._perform_total_effect_update():
+            try:
+                initial_calculation_ok = bool(window._perform_total_effect_update())
+            except Exception as exc:
+                if not restored_configuration:
+                    raise
+                # The inputs were restored successfully. Keep the editor open
+                # with its error card so this configuration can be fixed/saved.
+                self.loading.append_text(f"工作階段已完整還原；目前配置計算失敗：{exc}")
+            if not initial_calculation_ok and not restored_configuration:
                 raise RuntimeError("首次計算未完成，請檢查角色與技能資料。")
         finally:
             window._startup_initializing = False
         window._workspace_startup_ready = True
-        window._track_workspace_history()
+        if initial_calculation_ok:
+            window._track_workspace_history()
         window.resize(1650, 900)
         window._restore_workspace_sizes()
         # Keep one visible top-level window throughout the handoff.
@@ -18846,6 +19231,7 @@ class DesktopStartupController(QObject):
 
     @Slot()
     def _finish_handoff(self):
+        self._collapse_download_progress()
         self.loading.hide()
         self.loading.removeEventFilter(self)
         if self.window is not None and self.window.isVisible():
@@ -18877,6 +19263,8 @@ class DesktopStartupController(QObject):
             self.loading.update_progress("正在取消載入，請稍候...")
             event.ignore()
             return True
+        if watched is self.loading and event.type() == QEvent.Type.Close:
+            self._collapse_download_progress()
         return super().eventFilter(watched, event)
 
 

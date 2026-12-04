@@ -1,6 +1,7 @@
 """Desktop startup I/O and parsing. This module must not import Qt or create UI."""
 
 from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import importlib.util
 import json
 import os
@@ -193,7 +194,8 @@ class DesktopStartupData:
 class DesktopDataLoader:
     def __init__(self, base_dir, config, registry_sources, *, log=print,
                  cancelled=lambda: False, download_source=None,
-                 downloading=lambda active: None):
+                 downloading=lambda active: None,
+                 file_progress=lambda filename, downloaded, total, status: None):
         self.base_dir = Path(base_dir).resolve()
         self.data_dir = self.base_dir / "data"
         self.config = dict(config)
@@ -204,8 +206,12 @@ class DesktopDataLoader:
         self.downloading = downloading
         self._github_blobs = None
         self._pending = {}
+        self.file_progress = file_progress
+        self._batch_expected = {}
 
     def expected_blob(self, filename):
+        if filename in self._batch_expected:
+            return self._batch_expected[filename]
         for name, sha in self._pending.items():
             if name.casefold() == filename.casefold():
                 return sha
@@ -270,6 +276,7 @@ class DesktopDataLoader:
             try:
                 return self._download_from_selection(filename, selection, expected_sha)
             except DownloadSourceChanged:
+                self.file_progress(filename, 0, 0, "切換來源，重新下載")
                 self.log(f"🔄 已切換來源，重新下載 {filename}")
 
     def _download_from_selection(self, filename, selection, expected_sha):
@@ -286,6 +293,8 @@ class DesktopDataLoader:
             try:
                 check_current()
                 self.log(f"📥 下載 {filename}：{base}")
+                source_name = next((name for name, url in DOWNLOAD_SOURCES if url == base), base)
+                self.file_progress(filename, 0, 0, f"連線中（{source_name}）")
                 check_current()
                 total = "?"
                 downloaded = 0
@@ -301,27 +310,84 @@ class DesktopDataLoader:
                             downloaded += len(value)
                             if time.monotonic() - last_progress >= 0.15:
                                 self.log(f"{filename}：{downloaded:,} / {total} bytes", end="\r")
+                                self.file_progress(filename, downloaded,
+                                                   int(total) if str(total).isdigit() else 0,
+                                                   f"下載中（{source_name}）")
                                 last_progress = time.monotonic()
                 finally:
                     chunks.close()
                 check_current()
+                self.file_progress(filename, downloaded,
+                                   int(total) if str(total).isdigit() else 0, "驗證中")
                 self.validate_download(temporary, filename)
                 if git_blob_sha(temporary) != expected_sha:
                     raise ValueError("下載內容與 GitHub Blob SHA 不符，來源可能尚未同步；原檔已保留。")
                 check_current()
                 os.replace(temporary, destination)
+                self.file_progress(filename, downloaded, downloaded, "完成")
                 return
             except (StartupCancelled, DownloadSourceChanged):
                 raise
             except Exception as exc:
                 check_current()
                 last_error = str(exc)
+                self.file_progress(filename, 0, 0, f"來源失敗：{exc}")
                 self.log(f"⚠ {filename} 來源失敗：{exc}")
             finally:
                 temporary.unlink(missing_ok=True)
         check_current()
         source = "所選下載來源失敗" if selected_base else "所有下載來源均失敗"
         raise RuntimeError(f"{source}：{filename}；{last_error}；請確認網路或切換來源後重試。")
+
+    def download_many(self, filenames):
+        # Freeze expected identities before starting threads. Only this
+        # coordinator updates the pending journal; download threads never do.
+        filenames = list(dict.fromkeys(canonical_data_filename(name) for name in filenames))
+        if not filenames:
+            return
+        self.check_cancelled()
+        for name in filenames:
+            self.file_progress(name, 0, 0, "等待下載")
+        try:
+            expected = {}
+            for name in filenames:
+                self.check_cancelled()
+                expected[name] = self.expected_blob(name)
+            self._batch_expected = expected
+        except StartupCancelled:
+            for name in filenames:
+                self.file_progress(name, 0, 0, "已取消")
+            raise
+        except Exception as exc:
+            for name in filenames:
+                self.file_progress(name, 0, 0, f"失敗：無法取得雜湊資訊：{exc}")
+            raise
+        failures = []
+        cancelled = False
+        try:
+            with ThreadPoolExecutor(max_workers=min(4, len(filenames)),
+                                    thread_name_prefix="data-update") as pool:
+                futures = {pool.submit(self.download, name): name for name in filenames}
+                for future in as_completed(futures):
+                    name = futures[future]
+                    try:
+                        future.result()
+                    except StartupCancelled:
+                        cancelled = True
+                        self.file_progress(name, 0, 0, "已取消")
+                    except Exception as exc:
+                        failures.append(f"{name}：{exc}")
+                        self.file_progress(name, 0, 0, f"失敗：{exc}")
+                    else:
+                        self._pending = {key: sha for key, sha in self._pending.items()
+                                         if key.casefold() != name.casefold()}
+                        write_pending(self.data_dir, self._pending)
+            if cancelled:
+                raise StartupCancelled()
+            if failures:
+                raise RuntimeError("資料下載失敗：\n" + "\n".join(failures))
+        finally:
+            self._batch_expected = {}
 
     def run_grfcl(self, arguments):
         self.check_cancelled()
@@ -512,11 +578,7 @@ class DesktopDataLoader:
             if missing:
                 self.downloading(True)
                 try:
-                    for filename in missing:
-                        self.download(filename)
-                        self._pending = {name: sha for name, sha in self._pending.items()
-                                         if name.casefold() != filename.casefold()}
-                        write_pending(self.data_dir, self._pending)
+                    self.download_many(missing)
                 finally:
                     self.downloading(False)
         remaining = [name for name in self.required_files()

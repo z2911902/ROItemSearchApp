@@ -35,15 +35,188 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.21.92"
+RO_CORE_VERSION = "v0.21.99"
 
 from dataclasses import dataclass, field
 import ast
 from collections import defaultdict
+from functools import lru_cache
 import math
 import os
 import re
 from typing import Any, Iterable
+
+
+# Iteminfo is the only source of wearable/card locations. These names match
+# Desktop's existing slots; slotCount remains the number of card sockets.
+_HEAD_PARTS = frozenset(("頭上", "頭中", "頭下"))
+_ACCESSORY_PARTS = frozenset(("飾品左", "飾品右"))
+_SPECIAL_PARTS = frozenset(("符文石碑", "寵物蛋", "技能"))
+_PART_ALIASES = {
+    "鎧甲": "鎧甲", "盔甲": "鎧甲", "갑옷": "鎧甲", "아머": "鎧甲",
+    "盾牌": "左手(盾牌)", "神盾": "左手(盾牌)", "방패": "左手(盾牌)", "쉴드": "左手(盾牌)",
+    "披肩": "披肩", "斗篷": "披肩", "걸칠것": "披肩",
+    "鞋子": "鞋子", "靴子": "鞋子", "戰靴": "鞋子", "신발": "鞋子", "슈즈": "鞋子",
+    "手套": "右手(武器)", "武器": "右手(武器)", "무기": "右手(武器)",
+    "웨폰": "右手(武器)", "耳環": "飾品右", "이어링": "飾品右",
+    "墜子": "飾品左", "墬子": "飾品左", "펜던트": "飾品左",
+}
+_WEAPON_SERIES = frozenset((
+    "短劍", "劍", "單手劍", "雙手劍", "單手斧", "雙手斧", "單手矛", "雙手矛",
+    "單手槍", "雙手槍", "鈍器", "單手杖", "雙手杖", "手杖", "法杖",
+    "弓", "拳刃", "拳套", "書", "書籍", "樂器", "鞭子", "風魔手裏劍",
+    "風魔手裡劍", "風魔飛鏢", "來福槍", "左輪手槍", "霰彈槍", "散彈槍",
+    "格林機關槍", "格林機槍", "榴彈發射器", "榴彈槍", "手槍", "步槍",
+    "單手錘", "雙手錘", "單手棍", "雙手棍", "機關槍",
+    "단검", "한손검", "양손검", "한손창", "양손창", "한손도끼", "양손도끼",
+    "둔기", "한손지팡이", "양손지팡이", "지팡이", "활", "너클", "카타르",
+    "책", "악기", "채찍", "풍마수리검", "리볼버", "라이플", "샷건", "개틀링건",
+    "그레네이드런처", "검", "창", "도끼", "손톱", "권총", "풍마", "낚시대",
+))
+
+
+def _iteminfo_parts(value, *, headgear=False):
+    """Map a bounded iteminfo field, never arbitrary effect prose."""
+    value = re.sub(r"\s+", "", value).replace("（", "(").replace("）", ")")
+    if value.startswith(("飾品", "액세서리", "액세사리", "악세사리", "裝飾品")):
+        left = "左" in value or "왼" in value
+        right = "右" in value or "오른" in value
+        if left != right:
+            return frozenset(("飾品左" if left else "飾品右",))
+        return _ACCESSORY_PARTS
+    if value in ("頭具", "頭盔", "투구"):
+        return _HEAD_PARTS if headgear else frozenset()
+    if "頭" in value or value.startswith(("上", "中", "下", "상", "중", "하")):
+        parts = set()
+        for zh, ko, part in (("上", "상", "頭上"), ("中", "중", "頭中"), ("下", "하", "頭下")):
+            if zh in value or ko in value:
+                parts.add(part)
+        if parts:
+            return frozenset(parts)
+    if value in _PART_ALIASES:
+        return frozenset((_PART_ALIASES[value],))
+    if value in _WEAPON_SERIES:
+        return frozenset(("右手(武器)",))
+    if value in ("投射物", "投擲武器", "箭矢", "箭", "子彈", "砲彈", "炮彈", "彈藥",
+                 "飛鏢", "苦無", "투사체", "던지는무기", "던지는단검", "수리검", "화살", "탄환", "총알", "포탄"):
+        return frozenset(("投擲物品",))
+    return frozenset()
+
+
+@lru_cache(maxsize=65536)
+def _parse_iteminfo_restriction(description, costume_name=False):
+    fields = {}
+    # Some files put several fields on one line, including 攻擊力/防御 typos.
+    label = r"系列|位置|裝備|裝置|계열|위치|장착"
+    boundary = label + r"|防[禦御衛具]|攻擊力?|重量|要求等級|裝備等級|방어|공격|무게"
+    for raw_line in description:
+        line = re.sub(r"\^[0-9a-fA-F]{6}", "", str(raw_line))
+        line = line.replace("︰", ":")
+        # A handful of official entries omit the colon after 系列/位置.
+        line = re.sub(r"^(系列|位置|계열|위치)\s+(?!\s*[:：])", r"\1: ", line)
+        for match in re.finditer(
+            rf"(?:^|\s)({label})\s*[:：]\s*(.*?)(?=\s*(?:{boundary})\s*[:：]|$)", line
+        ):
+            fields[match[1]] = match[2].strip()
+    series = fields.get("系列", fields.get("계열", ""))
+    series = re.sub(r"\s+", "", series)
+    position = fields.get("位置", fields.get("위치", ""))
+    if series in ("卡片", "카드"):
+        target = fields.get("裝備", fields.get("裝置", fields.get("장착", position)))
+        if "附魔" in target or "인챈트" in target:
+            return "enchant", frozenset()
+        return "card", _iteminfo_parts(target, headgear=True)
+    if costume_name and (
+        "披肩" in _iteminfo_parts(series) or "披肩" in _iteminfo_parts(position)
+    ):
+        return "equipment", frozenset(("服飾斗篷",))
+    if series.startswith(("服飾", "의상")):
+        base = _iteminfo_parts(position)
+        mapping = {"頭上": "服飾頭上", "頭中": "服飾頭中", "頭下": "服飾頭下", "披肩": "服飾斗篷"}
+        return "equipment", frozenset(mapping[p] for p in base if p in mapping)
+    if series.startswith(("影子", "쉐도우", "섀도우")):
+        base = _iteminfo_parts(re.sub(r"^(?:影子|쉐도우|섀도우)", "", position).strip())
+        mapping = {"鎧甲": "影子鎧甲", "右手(武器)": "影子手套", "左手(盾牌)": "影子盾牌",
+                   "鞋子": "影子鞋子", "飾品右": "影子耳環右", "飾品左": "影子墬子左"}
+        return "equipment", frozenset(mapping[p] for p in base if p in mapping)
+    if series in ("頭具", "頭盔", "투구"):
+        return "equipment", _iteminfo_parts(position)
+    parts = _iteminfo_parts(series)
+    if parts:
+        return "equipment", parts
+    if series in ("附魔", "特殊附魔", "特殊附魔石", "특수인챈트"):
+        return "enchant", frozenset()
+    return "unknown", frozenset()
+
+
+def iteminfo_restriction(item):
+    """Return (kind, allowed_parts) from the original iteminfo description."""
+    description = item.get("description", ()) or ()
+    if isinstance(description, str):
+        description = description.splitlines()
+    name = re.sub(r"\^[0-9a-fA-F]{6}", "", str(item.get("base_name") or item.get("name", "")))
+    costume_name = bool(re.search(r"[（(]\s*服飾\s*[）)]", name))
+    return _parse_iteminfo_restriction(tuple(description), costume_name)
+
+
+def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
+    """Name rules explicitly requested for pet eggs and costume stones.
+
+    None means this field uses the normal iteminfo location rules instead.
+    Empty string means the name satisfies this field's rule.
+    """
+    name = re.sub(r"\^[0-9a-fA-F]{6}", "", str(name or "")).strip()
+    name = re.sub(r"\s*\[\d+\]\s*$", "", name).strip()
+    if part_name == "寵物蛋" and field_type == "裝備":
+        return "" if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) else "寵物蛋欄只能放入名稱含「魔物蛋」或「寵物蛋」的道具。"
+    if part_name in ("服飾頭上", "服飾頭中", "服飾頭下", "服飾斗篷") and field_type.startswith("卡片"):
+        if "效果" in name or "經驗" in name:
+            return ""
+        # The parenthesized location is required, including for levelled stones.
+        target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下", "服飾斗篷": "披肩"}[part_name]
+        allowed = (target, "雙重") if part_name == "服飾斗篷" else (target,)
+        stone = re.search(r"石\s*(?:(?:[IVXⅠ-Ⅻ]+|\d+|Lv\.?\s*\d+)\s*)?[（(]\s*(頭上|頭中|頭下|披肩|雙重)\s*[）)]\s*$", name, re.IGNORECASE)
+        targets = "或".join(f"石({location})" for location in allowed)
+        return "" if stone and stone[1] in allowed else f"{part_name}卡片欄只能放入名稱標示「{targets}」的道具，或名稱含「效果」「經驗」的道具。"
+    return None
+
+
+def iteminfo_card_target_part(part_name, equipped_item=None):
+    """A left-hand weapon uses the same card targets as a right-hand weapon."""
+    if part_name == "左手(盾牌)" and equipped_item:
+        kind, allowed = iteminfo_restriction(equipped_item)
+        if kind == "equipment" and "右手(武器)" in allowed:
+            return "右手(武器)"
+    return part_name
+
+
+def iteminfo_slot_error(item, part_name, field_type="裝備", *, strict=False, equipped_item=None):
+    """Empty string means compatible; attachments without card metadata stay unchanged."""
+    name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type)
+    if name_error is not None:
+        return name_error
+    if part_name in _SPECIAL_PARTS:
+        return ""
+    kind, allowed = iteminfo_restriction(item)
+    is_card_field = field_type.startswith("卡片")
+    if not is_card_field and kind == "card":
+        return "卡片只能插入卡片欄位，不能作為裝備。"
+    if is_card_field and kind == "equipment":
+        return "裝備不能插入卡片欄位。"
+    if kind == "enchant":
+        return "" if is_card_field else "附魔不能作為裝備。"
+    if kind == "unknown":
+        return "無法從 iteminfo 辨識此道具的裝備部位。" if strict and not is_card_field else ""
+    if not allowed:
+        return "無法從 iteminfo 辨識此道具的可用部位。"
+    if not is_card_field and part_name == "左手(盾牌)" and "右手(武器)" in allowed:
+        return ""
+    target_part = iteminfo_card_target_part(part_name, equipped_item) if is_card_field else part_name
+    if target_part not in allowed:
+        action = "插卡" if is_card_field else "裝備"
+        context = "（目前左手裝備為武器，需使用武器卡片）" if target_part != part_name else ""
+        return f"此道具只能{action}於「{'、'.join(sorted(allowed))}」，不能套用至「{part_name}」{context}。"
+    return ""
 
 
 # =========================================================
@@ -2666,6 +2839,7 @@ class EquipmentEffectRequest:
     hide_magical: bool = False
     show_source: bool = False
     sort_mode: str = "來源順序"
+    ignore_slot_restrictions: bool = False
 
 
 @dataclass
@@ -3155,6 +3329,38 @@ def _apply_skillbuff_text_into_effect_dict(
             effect_dict.setdefault((key.strip(), unit), []).append((display_value, source))
 
 
+def validate_iteminfo_equipment_request(request, parsed_items):
+    """Validate explicit iteminfo restrictions before stats, Lua or combos run.
+
+    Legacy/custom entries with no location metadata keep their existing behavior.
+    New interactive equipment selections use strict=True instead.
+    """
+    if request.ignore_slot_restrictions:
+        return
+    by_name = defaultdict(list)
+    for item in parsed_items.values():
+        by_name[str(item.get("name", "")).strip()].append(item)
+    errors = []
+    for slot in request.slots:
+        equipped_item = next(iter(by_name.get(str(slot.equip_name).strip(), ())), None)
+        selections = [("裝備", slot.equip_name)]
+        selections.extend((f"卡片{i + 1}", name) for i, name in enumerate(slot.cards))
+        for field_type, name in selections:
+            if not name:
+                continue
+            name_error = iteminfo_name_slot_error(name, slot.part_name, field_type)
+            if name_error:
+                errors.append(f"{slot.part_name}／{field_type}「{name}」：{name_error}")
+                continue
+            for item in by_name.get(str(name).strip(), ()):
+                error = iteminfo_slot_error(item, slot.part_name, field_type, equipped_item=equipped_item)
+                if error:
+                    errors.append(f"{slot.part_name}／{field_type}「{name}」：{error}")
+                    break
+    if errors:
+        raise ValueError("裝備部位不符：\n" + "\n".join(errors))
+
+
 def calculate_equipment_effects(
     request: EquipmentEffectRequest,
     data: EquipmentCalculationData,
@@ -3172,6 +3378,8 @@ def calculate_equipment_effects(
         raise TypeError("request 必須是 EquipmentEffectRequest")
     if not isinstance(data, EquipmentCalculationData):
         raise TypeError("data 必須是 EquipmentCalculationData")
+
+    validate_iteminfo_equipment_request(request, data.parsed_items)
 
     context = context or CalculationContext()
     dependencies = dependencies or CoreDependencies()
@@ -3710,6 +3918,7 @@ def equipment_effect_request_from_dict(payload: Any) -> EquipmentEffectRequest:
         hide_magical=bool(payload.get("hide_magical", False)),
         show_source=bool(payload.get("show_source", False)),
         sort_mode=str(payload.get("sort_mode", "來源順序") or "來源順序"),
+        ignore_slot_restrictions=bool(payload.get("ignore_slot_restrictions", False)),
     )
 
 
@@ -10427,6 +10636,9 @@ def stage21_search_equipment_items(
     *,
     offset=0,
     limit=50,
+    part_name=None,
+    field_type="裝備",
+    equipped_item_id=None,
 ):
     """與目前 Desktop update_combobox() 語意一致。
 
@@ -10437,6 +10649,7 @@ def stage21_search_equipment_items(
     - 結果依 Item ID 排序
     """
     keywords = str(query or "").strip().split()
+    equipped_item = _stage21_data_get(parsed_items, equipped_item_id, None) if equipped_item_id is not None else None
 
     try:
         offset = max(0, int(offset))
@@ -10475,6 +10688,20 @@ def stage21_search_equipment_items(
 
         if not isinstance(item, dict):
             continue
+
+        # No scope means the central Web search keeps its full result set.
+        # Apply slot rules before pagination so valid results are not hidden
+        # behind the first page of items for a different slot.
+        if part_name and part_name not in ("符文石碑", "技能"):
+            name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type)
+            if name_error is not None:
+                if name_error:
+                    continue
+            else:
+                if str(field_type).startswith("卡片") and iteminfo_restriction(item)[0] not in ("card", "enchant"):
+                    continue
+                if iteminfo_slot_error(item, part_name, field_type, strict=True, equipped_item=equipped_item):
+                    continue
 
         descriptions = _stage21_description_lines(
             item.get("description", [])

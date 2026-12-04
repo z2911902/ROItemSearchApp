@@ -236,3 +236,4 @@ __marimo__/
 /.githooks
 /Sync_ROItemSearchApp_Data_To_NAS.ps1
 /ico/ROItemSearchApp.svg
+/incremental_build.py
