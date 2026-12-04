@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.4-261203"
+Version = "v0.10.6-261204"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -14954,8 +14954,8 @@ class ItemSearchApp(QWidget):
 
                 text = input_field.text().strip()
                 if text:
-                    # 維持原本操作方式：查詢欄保持空白，符合項目顯示完整清單，
-                    # 再直接定位目前欄位中的裝備；不把物品名稱寫進搜尋欄。
+                    # 查詢欄保持空白；直接查看已裝備道具的完整 iteminfo，
+                    # 候選清單仍依部位篩選，不把道具名稱寫入關鍵字。
                     self._select_item_in_search_by_name(text)
                 else:
                     # 空欄位也要依新部位重建，不能沿用上一個欄位的候選清單。
@@ -17802,17 +17802,21 @@ class ItemSearchApp(QWidget):
         self._translation_busy_text = f"翻譯 {current}/{total}"
         self.update_translate_description_button()
 
+    def _description_item_id(self):
+        """Description actions follow the inspected item, not a filtered candidate."""
+        return getattr(self, "_last_displayed_item_id", self.result_box.currentData())
+
     def update_translate_description_button(self, *_):
         if not hasattr(self, "translate_desc_button"):
             return
 
-        item_id = self.result_box.currentData()
+        item_id = self._description_item_id()
         try:
             item_id = int(item_id)
         except (TypeError, ValueError):
             item_id = 0
 
-        item = getattr(self, "filtered_items", {}).get(item_id, {})
+        item = getattr(self, "parsed_items", {}).get(item_id, {})
         source_text = self._description_text_for_translation(item)
         has_korean = bool(re.search(r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]", source_text))
         showing_translation = getattr(self, "_translated_item_id", None) == item_id
@@ -17909,13 +17913,13 @@ class ItemSearchApp(QWidget):
         )
 
     def toggle_translate_selected_description(self):
-        item_id = self.result_box.currentData()
+        item_id = self._description_item_id()
         try:
             item_id = int(item_id)
         except (TypeError, ValueError):
             return
 
-        item = getattr(self, "filtered_items", {}).get(item_id)
+        item = getattr(self, "parsed_items", {}).get(item_id)
         if not item:
             return
 
@@ -17975,7 +17979,7 @@ class ItemSearchApp(QWidget):
         self._description_translation_cache[cache_key] = translated
         self._save_description_translation_cache()
 
-        current_item_id = self.result_box.currentData()
+        current_item_id = self._description_item_id()
         try:
             current_item_id = int(current_item_id)
         except (TypeError, ValueError):
@@ -17988,7 +17992,7 @@ class ItemSearchApp(QWidget):
 
     def _on_description_translation_error(self, item_id: int, message: str):
         self._translation_error_by_item[int(item_id)] = str(message)
-        current_item_id = self.result_box.currentData()
+        current_item_id = self._description_item_id()
         try:
             current_item_id = int(current_item_id)
         except (TypeError, ValueError):
@@ -18034,7 +18038,7 @@ class ItemSearchApp(QWidget):
         if not hasattr(self, "divine_pride_button"):
             return
 
-        item_id = self.result_box.currentData()
+        item_id = self._description_item_id()
         try:
             item_id = int(item_id)
         except (TypeError, ValueError):
@@ -18054,7 +18058,7 @@ class ItemSearchApp(QWidget):
 
     def open_selected_item_on_divine_pride(self):
         """使用系統預設瀏覽器開啟目前物品的 Divine Pride 頁面。"""
-        item_id = self.result_box.currentData()
+        item_id = self._description_item_id()
         try:
             item_id = int(item_id)
         except (TypeError, ValueError):
@@ -18174,7 +18178,7 @@ class ItemSearchApp(QWidget):
             self._all_item_search_index_signature = current_signature
 
     def _select_item_in_search_by_name(self, item_name):
-        """清空查詢欄，於目前部位允許的清單中定位已選道具。"""
+        """Inspect a worn item from all iteminfo, independently of candidates/effects."""
         name = str(item_name or "").strip()
         if not name:
             return False
@@ -18188,9 +18192,9 @@ class ItemSearchApp(QWidget):
         target_item_id = None
         name_folded = name.casefold()
 
-        # 從完整索引找出目前裝備，不依賴當下篩選結果。
-        search_index = self._all_item_search_index if self._force_all_items_enabled() else self._item_search_index
-        for item_id, item, _searchable_text, _display_text in search_index:
+        # Existing projects can contain misplaced items or items without an
+        # equipment effect block. Neither condition prevents reading iteminfo.
+        for item_id, item in getattr(self, "parsed_items", {}).items():
             if str(item.get("name", "")).strip().casefold() == name_folded:
                 target_item_id = item_id
                 break
@@ -18202,8 +18206,22 @@ class ItemSearchApp(QWidget):
         finally:
             self.search_input.blockSignals(search_was_blocked)
 
-        self.update_combobox(preferred_item_id=target_item_id)
-        return target_item_id is not None and self.result_box.findData(target_item_id) >= 0
+        self.update_combobox(initial=True, preferred_item_id=target_item_id, refresh_total_effects=False)
+        if target_item_id is None:
+            return False
+        if self.result_box.findData(target_item_id) < 0:
+            # Show the worn item as a placeholder, never as a selectable search
+            # candidate. Applying it still uses the normal slot validation.
+            was_blocked = self.result_box.blockSignals(True)
+            try:
+                self.result_box.setPlaceholderText(f"{target_item_id} - {name}（目前裝備）")
+                self.result_box.setCurrentIndex(-1)
+            finally:
+                self.result_box.blockSignals(was_blocked)
+            self.display_item_info(item_id=target_item_id, refresh_total_effects=False)
+            self.update_divine_pride_button()
+            self.update_translate_description_button()
+        return True
 
     def update_combobox(self, initial=False, preferred_item_id=None, *, refresh_total_effects=True):
         """使用預建索引搜尋，並整批更新 QComboBox，避免逐字輸入造成 UI 卡頓。
@@ -18257,6 +18275,7 @@ class ItemSearchApp(QWidget):
         self.result_box.setUpdatesEnabled(False)
 
         try:
+            self.result_box.setPlaceholderText("")
             self.result_box.clear()
 
             for item_id, _item, display_text in matches:
@@ -18306,6 +18325,7 @@ class ItemSearchApp(QWidget):
         grade_override=None,
         *,
         refresh_total_effects=True,
+        item_id=None,
     ):
         '''
         根據目前選取的物品，顯示其詳細資訊。
@@ -18313,16 +18333,18 @@ class ItemSearchApp(QWidget):
         refresh_total_effects=False 時只刷新「目前裝備效果」預覽，
         不重算整套裝備 / 傷害。
         '''
-        index = self.result_box.currentIndex()
-        if index == -1:
-            return
-        item_id = self.result_box.currentData()
-        item = self.filtered_items.get(item_id)
+        if item_id is None:
+            if self.result_box.currentIndex() == -1:
+                return
+            item_id = self.result_box.currentData()
+            item = self.filtered_items.get(item_id)
+        else:
+            item = getattr(self, "parsed_items", {}).get(item_id)
         if not item:
             return
         self.name_field.setText(item['name'])
-        self.kr_name_field.setText(item['kr_name'])
-        self.slot_field.setText(str(item['slot']))
+        self.kr_name_field.setText(item.get('kr_name', ''))
+        self.slot_field.setText(str(item.get('slot', 0)))
 
         # 換物品時回到原文；同一物品因精煉/階級刷新時則保留目前翻譯檢視。
         if getattr(self, "_last_displayed_item_id", None) != item_id:
@@ -18419,6 +18441,8 @@ class ItemSearchApp(QWidget):
             self.equip_text.setPlainText(full_text)
         else:
             self.equip_text.setPlainText("（此物品無對應裝備屬性資料）")
+            self.combi_raw_text.clear()
+            self.Combi_text.clear()
         # 模擬效果解析
         if item_id in self.equipment_data:
             # 偵測是否需要精煉欄位
