@@ -227,15 +227,16 @@ __marimo__/
 /github部署
 
 /deploy_backend_nas_github_cloudflare_v9.1_manualpush.py
-/deploy_backend_nas_github_railway_v10.0_manualpush.py
 /data/workspace_session.json
 /data/.pending_data_updates.json
 /data/.pending_data_updates.tmp
-/nas_parallel
 /tests
 /.githooks
-/Sync_ROItemSearchApp_Data_To_NAS.ps1
 /ico/ROItemSearchApp.svg
-/incremental_build.py
 /docs
-/Prepare_Backend_Before_Push.ps1
+
+# Keep project build/deployment entry points under version control.
+!/tools/*.bat
+!/tools/*.spec
+!/tools/nas_parallel/*.bat
+/tools

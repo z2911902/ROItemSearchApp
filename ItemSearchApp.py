@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.8-261205"
+Version = "v0.10.9-261205"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -7319,6 +7319,13 @@ class ComboPopupWidthFilter(QObject):
             top = owner_rect.top() + window_margin
             bottom = owner_rect.bottom() - window_margin
             y = min(max(pos.y(), top), bottom - height + 1)
+            # Constrain the actual QListView as well as its popup container;
+            # otherwise the container can clip a full-height view without
+            # activating its scrollbar on some platform styles.
+            view = combo.view()
+            view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            view.setMaximumHeight(max(1, max_height - 8))
+            popup.setMaximumHeight(max_height)
             if popup.width() < desired or popup.height() > max_height or popup.x() != x or popup.y() != y:
                 popup.setGeometry(x, y, desired, height)
             # QListView should use the enlarged popup width for item painting.
