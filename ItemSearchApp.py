@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.6-261204"
+Version = "v0.10.8-261205"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -237,12 +237,14 @@ import reform_viewer #載入改造工具
 from monster_lookup_dialog import MonsterLookupDialog#查詢怪物
 #from ro_damage_visualizer import DamageVisualizer  # 中間分頁：本機 GRF 木樁 + RO 傷害數字 (試做品)
 from desktop_startup import (
-    DOWNLOAD_SOURCES, NAVIGATION_FILES, DesktopDataLoader, DownloadSourceSelection,
+    DATA_FILES, KRO_FILES, DOWNLOAD_SOURCES, NAVIGATION_FILES, DesktopDataLoader, DownloadSourceSelection,
     StartupCancelled, build_item_search_index,
     read_registry_sources, read_skill_table,
 )
 from recompile_service import RecompileService, find_outdated_data_files
-from git_data_updates import queue_online_updates
+from git_data_updates import fetch_github_blobs, queue_online_updates
+import update as program_updater
+from types import SimpleNamespace
 from ro_core import (
     # === STAGE 17 DESKTOP CORE DAMAGE PRIMITIVES ===
     stage17_calculate_target_defense_factors as _core_stage17_calculate_target_defense_factors,
@@ -804,6 +806,67 @@ class ProgramUpdateMetadataWorker(QThread):
                 self.failed.emit(str(exc))
 
 
+class ProgramArchiveWorker(program_updater.UpdateWorker):
+    prepared = Signal(object)
+
+    def __init__(self, options):
+        super().__init__(options)
+        self.prepared_package = None
+
+    def run(self):
+        while not self.isInterruptionRequested():
+            with self.condition:
+                revision, selection = self.revision, self.selection
+            runtime = None
+            try:
+                runtime = Path(tempfile.mkdtemp(prefix="ROItemSearchApp-updater-"))
+                archive = runtime / "update.zip"
+                self.download(archive, revision, selection)
+                self.check(revision)
+                with self.condition:
+                    self.check(revision)
+                    self.in_install = True
+                self.installing.emit(True)
+                self.stage.emit("正在驗證更新包並替換新版更新器...")
+                force_blobs = None
+                if getattr(self.options, "force_all", False):
+                    self.stage.emit("正在準備全部資料強制更新...")
+                    force_blobs = fetch_github_blobs()
+                    required = DATA_FILES + KRO_FILES + NAVIGATION_FILES
+                    paths = {path.casefold() for path in force_blobs}
+                    missing = [name for name in required if f"data/{name}".casefold() not in paths]
+                    if missing:
+                        raise ValueError("GitHub 缺少強制更新資料：" + "、".join(missing))
+                executable = program_updater.prepare_updater(
+                    archive, self.options.sha256, self.options.install_dir, runtime,
+                    self.options.target, lambda: self.check(revision))
+                self.check(revision)
+                if force_blobs is not None:
+                    data_dir = Path(self.options.install_dir) / "data"
+                    data_dir.mkdir(parents=True, exist_ok=True)
+                    queue_online_updates(data_dir,
+                                         DATA_FILES + KRO_FILES + NAVIGATION_FILES, force_blobs)
+                self.prepared_package = {"archive": str(archive), "updater": str(executable),
+                                         "runtime_dir": str(runtime)}
+                self.prepared.emit(self.prepared_package)
+                return
+            except program_updater.SourceChanged:
+                continue
+            except program_updater.Cancelled:
+                return
+            except Exception as exc:
+                self.failed.emit(str(exc))
+            finally:
+                with self.condition:
+                    self.in_install = False
+                self.installing.emit(False)
+                if runtime is not None and self.prepared_package is None:
+                    shutil.rmtree(runtime, ignore_errors=True)
+            with self.condition:
+                while revision == self.revision and not self.isInterruptionRequested():
+                    self.condition.wait(timeout=0.2)
+
+
 class InitWorker(QThread):
     log_signal = Signal(str)
     progress_signal = Signal(str)
@@ -815,6 +878,8 @@ class InitWorker(QThread):
     def __init__(self, config=None):
         super().__init__()
         self.config = dict(config or {})
+        if "--complete-data-update" in sys.argv:
+            self.config["update_mode"] = "online_only"
         self.download_source = DownloadSourceSelection()
 
     def run(self):
@@ -13308,6 +13373,25 @@ class ItemSearchApp(QWidget):
                     dialog._schedule_keep_in_front()
 
     def closeEvent(self, event):
+        download = getattr(self, "_program_update_download_window", None)
+        update_tasks = [getattr(self, "_program_update_metadata_worker", None),
+                        download.worker if download is not None else None]
+        for task in update_tasks:
+            if task is not None and task.isRunning():
+                event.ignore()
+                if not getattr(self, "_waiting_for_update_cancel", False):
+                    self._waiting_for_update_cancel = True
+
+                    def resume_close():
+                        self._waiting_for_update_cancel = False
+                        self.close()
+
+                    task.finished.connect(resume_close)
+                    if hasattr(task, "cancel"):
+                        task.cancel()
+                    else:
+                        task.requestInterruption()
+                return
         if getattr(self, "_close_confirmation_active", False):
             event.ignore()
             return
@@ -14330,7 +14414,7 @@ class ItemSearchApp(QWidget):
             self.skill_checkbox_layout.addWidget(self.skill_checkboxes[name])
 
 
-    def do_update(self, version=None):
+    def do_update(self, version=None, *, force_all=False):
         process = getattr(self, "_program_update_process", None)
         if process is not None and process.poll() is None:
             return
@@ -14340,9 +14424,10 @@ class ItemSearchApp(QWidget):
             return
         if getattr(self, "_program_update_metadata_worker", None) is not None:
             return
-        updater_path = Path(get_app_base_dir(), UPDATER_EXE)
-        if not updater_path.is_file():
-            QMessageBox.critical(self, "更新失敗", f"找不到獨立更新器：{updater_path}")
+        previous_download = getattr(self, "_program_update_download_window", None)
+        if previous_download is not None and previous_download.worker.isRunning():
+            previous_download.show()
+            previous_download.raise_()
             return
         progress = QProgressDialog("正在取得指定版本的下載網址與 SHA-256...", "取消", 0, 0, self)
         progress.setMinimumDuration(0)
@@ -14359,39 +14444,61 @@ class ItemSearchApp(QWidget):
             if worker.isInterruptionRequested() or progress.wasCanceled():
                 return
             progress.close()
-            runtime_dir = Path(tempfile.mkdtemp(prefix="ROItemSearchApp-updater-"))
-            try:
-                temporary_exe = runtime_dir / "update.exe"
-                shutil.copy2(updater_path, temporary_exe)
-                ready_file = runtime_dir / "ready.txt"
-                import psutil
-                arguments = [str(temporary_exe), "--sha256", info["sha256"],
-                             "--version", info["version"], "--install-dir", get_app_base_dir(),
-                             "--target", TARGET_EXE, "--parent-pid", str(os.getpid()),
-                             "--parent-created", str(psutil.Process().create_time()),
-                             "--ready-file", str(ready_file)]
-                for url in info["urls"]:
-                    arguments.extend(["--url", url])
-                process = subprocess.Popen(arguments, cwd=get_app_base_dir())
-                timer = QTimer(self)
-                timer.setInterval(200)
-                self._program_update_handoff_timer = timer
-                self._program_update_process = process
+            options = SimpleNamespace(urls=info["urls"], sha256=info["sha256"],
+                                      version=info["version"], target=TARGET_EXE,
+                                      install_dir=get_app_base_dir(), parent_pid=0,
+                                      parent_created=0, ready_file="", archive="", force_all=force_all)
+            window = program_updater.UpdaterWindow(
+                options, parent=self, worker_factory=ProgramArchiveWorker,
+                close_on_done=False, start_worker=False)
+            window.setWindowTitle(f"下載程式更新 {info['version']}")
+            self._program_update_download_window = window
 
-                def check_ready():
-                    if ready_file.is_file():
-                        timer.stop()
-                        self._skip_close_confirm = True
-                        self.close()
-                    elif process.poll() is not None:
-                        timer.stop()
-                        # Executable has exited, so its temporary copy is unlocked.
-                        shutil.rmtree(runtime_dir, ignore_errors=True)
-                timer.timeout.connect(check_ready)
-                timer.start()
-            except Exception as exc:
-                shutil.rmtree(runtime_dir, ignore_errors=True)
-                failed(f"無法啟動獨立單檔更新器：{exc}")
+            def launch_installer(package):
+                ready_file = Path(package["runtime_dir"]) / "ready.txt"
+                try:
+                    ready_file.unlink(missing_ok=True)
+                    import psutil
+                    arguments = [package["updater"], "--archive", package["archive"],
+                                 "--sha256", info["sha256"], "--version", info["version"],
+                                 "--install-dir", get_app_base_dir(), "--target", TARGET_EXE,
+                                 "--parent-pid", str(os.getpid()),
+                                 "--parent-created", str(psutil.Process().create_time()),
+                                 "--ready-file", str(ready_file)]
+                    if force_all:
+                        arguments.append("--force-data-update")
+                    process = subprocess.Popen(arguments, cwd=get_app_base_dir())
+                    self._program_update_process = process
+                    window.hide()
+                    timer = QTimer(self)
+                    timer.setInterval(200)
+                    self._program_update_handoff_timer = timer
+
+                    def check_ready():
+                        if process.poll() is not None:
+                            timer.stop()
+                            window.on_failed("更新器已結束，主程式仍保留。可按重試，重新驗證本機 ZIP 並安裝。")
+                            window.show()
+                        elif ready_file.is_file():
+                            timer.stop()
+                            self._skip_close_confirm = True
+                            self.close()
+                    timer.timeout.connect(check_ready)
+                    timer.start()
+                except Exception as exc:
+                    window.on_failed(f"無法啟動新版更新器，主程式仍保留：{exc}")
+                    window.show()
+
+            def prepared(package):
+                window.label_stage.setText("下載驗證完成，正在啟動新版更新器...")
+                window.retry.clicked.disconnect()
+                window.retry.setText("重試本機更新包安裝")
+                window.retry.clicked.connect(lambda: launch_installer(package))
+                launch_installer(package)
+
+            window.worker.prepared.connect(prepared)
+            window.show()
+            window.worker.start()
 
         def finished():
             progress.close()
@@ -14406,6 +14513,13 @@ class ItemSearchApp(QWidget):
 
     def check_update(self):
         program_update_info = self.get_program_update_info(show_error=False)
+        force_action = getattr(self, "action_force_update_all", None)
+        if force_action is not None and force_action.isChecked():
+            if program_update_info.get("error"):
+                QMessageBox.warning(self, "強制更新失敗", str(program_update_info["error"]))
+                return
+            self.do_update(program_update_info["remote_ver"], force_all=True)
+            return
 
         if program_update_info.get("error"):
             QMessageBox.warning(
@@ -16892,12 +17006,17 @@ class ItemSearchApp(QWidget):
         self.action_check_update.triggered.connect(self.check_update)
         self.action_do_update.triggered.connect(self.do_update)
 
-        menu_debug = menubar.addMenu(tr("menu.debug"))
-
-        
         Damage_view_action = QAction(tr("menu.damage_history"), self)
         Damage_view_action.triggered.connect(self.open_damage_calculator)
-        menu_debug.addAction(Damage_view_action)
+        menubar.addAction(Damage_view_action)
+        self.action_calculation_history = Damage_view_action
+
+        menu_debug = menubar.addMenu(tr("menu.debug"))
+        self.action_force_update_all = QAction("強制更新主程式與全部資料", self)
+        self.action_force_update_all.setCheckable(True)
+        self.action_force_update_all.setChecked(False)
+        self.action_force_update_all.setToolTip("勾選後再選擇檢查更新，不判斷版本或內容差異；下次啟動不保留勾選。")
+        menu_debug.addAction(self.action_force_update_all)
 
         self._remote_version = None  # 存檢查到的遠端版本
         # # === 說明選單 ===
@@ -19027,6 +19146,8 @@ class DesktopStartupController(QObject):
         super().__init__(loading)
         self.loading = loading
         self.config = dict(config)
+        if "--complete-data-update" in sys.argv:
+            self.config["update_mode"] = "online_only"
         self.worker_factory = worker_factory
         self.window_factory = window_factory
         self.worker = None
