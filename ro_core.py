@@ -170,7 +170,7 @@ def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
     if part_name == "寵物蛋" and field_type == "裝備":
         return "" if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) else "寵物蛋欄只能放入名稱含「魔物蛋」或「寵物蛋」的道具。"
     if part_name in ("服飾頭上", "服飾頭中", "服飾頭下", "服飾斗篷") and field_type.startswith("卡片"):
-        if "效果" in name or "經驗" in name:
+        if any(keyword in name for keyword in ("效果", "經驗", "特效", "腳印")):
             return ""
         # The parenthesized location is required, including for levelled stones.
         target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下", "服飾斗篷": "披肩"}[part_name]
@@ -261,6 +261,8 @@ class CalculationContext:
 
     equipped_items: dict[int, int] = field(default_factory=dict)
     pure_jobs: Any = field(default_factory=list)
+    # UI/runtime switch: when false, character stats exclude TJobMaxPoint.
+    include_job_bonus: bool = True
 
     def get(self, name: str, default: Any = 0) -> Any:
         return self.variables.get(name, default)
@@ -3366,8 +3368,9 @@ def _sync_equipment_stat_context(request, data, context, effect_dict):
     except (TypeError, ValueError):
         job_id = 0
     job = data.job_dict.get(job_id, data.job_dict.get(str(job_id), {})) or {}
+    job_bonus = job.get("TJobMaxPoint", []) if getattr(context, "include_job_bonus", True) else []
     values = calculate_stat_breakdown(
-        get_values=request.get_values, job_bonus=job.get("TJobMaxPoint", []),
+        get_values=request.get_values, job_bonus=job_bonus,
         effect_dict=effect_dict, integer_effects=True,
     )
     for stat, breakdown in values.items():
@@ -3845,6 +3848,8 @@ def precompute_base_equipment_stats(
         job_id = 0
     job_info = data.job_dict.get(job_id, {}) if isinstance(data.job_dict, dict) else {}
     job_bonus = job_info.get("TJobMaxPoint", []) or []
+    if not getattr(context, "include_job_bonus", True):
+        job_bonus = []
     pure_jobs = job_info.get("GetPureJob", []) or []
     job_code = job_info.get("id", "")
 
@@ -7139,6 +7144,8 @@ def _stage17_build_variables(request, data, context, effect_dict, damage):
     job_id = _stage17_int(get_values.get(19, get_values.get("19", 0)))
     job_info = data.job_dict.get(job_id, data.job_dict.get(str(job_id), {})) if isinstance(data.job_dict, dict) else {}
     job_bonus = (job_info or {}).get("TJobMaxPoint", []) or []
+    if not getattr(context, "include_job_bonus", True):
+        job_bonus = []
     variables.update({"BaseLv": base_lv, "JobLv": job_lv, "BLV": base_lv, "JLV": job_lv})
     base_equipment_stats = {
         stat: variables.get(f"base_equip_{stat}", 0)
@@ -9478,8 +9485,14 @@ STAGE19_RRF_IMPORT_PACKET_NAMES = {
 }
 
 STAGE19_RRF_ITEM_OPCODE_NAMES = {
+    4510: "InventoryItems",
     4601: "EquippedItems",
     4603: "EquippedShadowItems",
+}
+
+STAGE19_RRF_PET_OPCODE_NAMES = {
+    5301: "PetId", 5303: "PetName", 5304: "PetRenamed",
+    5305: "PetClass", 5308: "PetIntimacy",
 }
 
 
@@ -9568,6 +9581,13 @@ def stage19_build_rrf_import_text(snapshot):
                     "Items", name, getattr(chunk, "data", b""), raw_marker=False
                 )
             )
+
+    for chunk in chunks:
+        if getattr(chunk, "container_type", None) == 9:
+            name = STAGE19_RRF_PET_OPCODE_NAMES.get(getattr(chunk, "chunk_id", None))
+            if name:
+                blocks.append(_stage19_rrf_legacy_chunk(
+                    "UnknownContainingPet", name, getattr(chunk, "data", b"")))
 
     # 技能清單 / 四轉素質更新 / STATE_CHANGE3
     for packet in packets:
@@ -9851,6 +9871,107 @@ def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_j
     return {"fields": flat, "warnings": warnings}
 
 
+def stage19_rrf_parse_pet_and_ammo_from_text(content, parsed_items, data_dir=None):
+    """Read initial pet state and equipped ammunition, shared by Desktop/Web.
+
+    Inventory records are length-prefixed TLVs: marker bytes may also occur
+    inside item IDs/cards, so never split records by searching raw byte tags.
+    """
+    import struct
+    from pathlib import Path
+    import json
+
+    fields, warnings = {}, []
+
+    def chunk(container, name):
+        match = re.search(
+            r"\[Chunk " + re.escape(container) + r"\] Unparsed opcode "
+            + re.escape(name) + r", Length=\d+\s+[^\{]*\{([^}]*)\}",
+            str(content or ""), re.DOTALL)
+        return bytes.fromhex(" ".join(_stage19_rrf_extract_hex_bytes(match[1]))) if match else None
+
+    def item_name(item_id):
+        info = (parsed_items or {}).get(item_id, (parsed_items or {}).get(str(item_id), {}))
+        return str(info.get("name") or info.get("base_name") or f"[{item_id}]")
+
+    inventory = chunk("Items", "InventoryItems")
+    if inventory is not None:
+        fields["投擲物品_equip"] = ""
+        records, record, pos = [], None, 0
+        while pos < len(inventory):
+            if pos + 6 > len(inventory):
+                warnings.append("InventoryItems 資料不完整，無法完整解析箭矢。")
+                break
+            tag, size = struct.unpack_from("<HI", inventory, pos)
+            pos += 6
+            if size > len(inventory) - pos:
+                warnings.append("InventoryItems 資料不完整，無法完整解析箭矢。")
+                break
+            value = inventory[pos:pos + size]
+            pos += size
+            if tag == 0x119:
+                record = {}
+            elif tag == 0x11A:
+                if record is not None:
+                    records.append(record)
+                record = None
+            elif record is not None:
+                record[tag] = value
+        ammo = []
+        for record in records:
+            location = int.from_bytes(record.get(0x11E, b""), "little")
+            item_id = int.from_bytes(record.get(0x123, b""), "little")
+            if location & 0x8000 and item_id:
+                ammo.append(item_id)
+        if len(ammo) == 1:
+            fields["投擲物品_equip"] = item_name(ammo[0])
+        elif ammo:
+            warnings.append("背包有多筆已裝備箭矢／彈藥，請手動確認投擲物品。")
+
+    pet_container = "UnknownContainingPet"
+    pet_id = chunk(pet_container, "PetId")
+    if pet_id is not None:
+        fields.update({"寵物蛋_equip": "", "寵物蛋_階級": "非常陌生"})
+        active_id = int.from_bytes(pet_id, "little", signed=True)
+        if len(pet_id) != 4:
+            warnings.append("寵物資料不完整，請手動確認寵物蛋。")
+        elif active_id > 0:
+            name_bytes = chunk(pet_container, "PetName") or b""
+            renamed = int.from_bytes(chunk(pet_container, "PetRenamed") or b"", "little")
+            pet_class = int.from_bytes(chunk(pet_container, "PetClass") or b"", "little")
+            species = "" if renamed else name_bytes.split(b"\0", 1)[0].decode("cp950", errors="replace")
+            # Resolve renamed pets from the local monster database when available.
+            if not species and data_dir and pet_class:
+                try:
+                    monster = json.loads((Path(data_dir) / "monster" / f"{pet_class}.json").read_text(encoding="utf-8-sig"))
+                    species = str(monster.get("name") or "")
+                except (OSError, ValueError, TypeError):
+                    pass
+            candidates = set()
+            if species:
+                for info in (parsed_items or {}).values():
+                    name = str(info.get("base_name") or info.get("name") or "")
+                    base = re.sub(r"\s*\[\d+\]\s*$", "", name).strip()
+                    if base in {species + suffix for suffix in ("寵物蛋", "魔物蛋", "魔物之蛋", "寵物之蛋")}:
+                        candidates.add(str(info.get("name") or name))
+            if len(candidates) == 1:
+                fields["寵物蛋_equip"] = candidates.pop()
+            else:
+                warnings.append(f"無法唯一對應寵物蛋（魔物 ID {pet_class}），請手動確認；寵物可能已改名或物品資料未收錄。")
+            intimacy = chunk(pet_container, "PetIntimacy")
+            if intimacy is not None and len(intimacy) == 4:
+                value = int.from_bytes(intimacy, "little")
+                if 0 <= value <= 1000:
+                    fields["寵物蛋_階級"] = (
+                        "非常陌生" if value <= 100 else "稍微陌生" if value <= 250
+                        else "普通" if value <= 750 else "稍微親密" if value <= 900 else "非常親密")
+                else:
+                    warnings.append("寵物親密度超出範圍，請手動確認。")
+            else:
+                warnings.append("缺少完整寵物親密度，請手動確認。")
+    return {"fields": fields, "warnings": warnings}
+
+
 def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_items, job_dict, default_json=None):
     import json
     from pathlib import Path
@@ -9889,6 +10010,10 @@ def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_
         parsed = stage19_rrf_parse_equipment_chunk_from_text(replay_text, parsed_items, enchant_map, chunk_name, group_map)
         output.update(parsed["fields"])
         warnings.extend(parsed["warnings"])
+
+    pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, parsed_items, data_dir)
+    output.update(pet_and_ammo["fields"])
+    warnings.extend(pet_and_ammo["warnings"])
 
     return {
         "desktop_json": output,
@@ -10348,6 +10473,8 @@ def stage20_calculate_status(
     if isinstance(getattr(data, "job_dict", None), dict):
         job_info = data.job_dict.get(job_id, data.job_dict.get(str(job_id), {})) or {}
     job_bonus = job_info.get("TJobMaxPoint", []) or []
+    if not getattr(context, "include_job_bonus", True):
+        job_bonus = []
     stat_breakdown = calculate_stat_breakdown(
         get_values=get_values,
         job_bonus=job_bonus,
@@ -11877,6 +12004,7 @@ def calculate_character_build(
         "target_size": _character_build_int(values.get("size", 1), 1),
         "target_class": _character_build_int(values.get("class", 0)),
     })
+    context.include_job_bonus = bool((runtime_overrides or {}).get("include_job_bonus", True))
     dependencies = fork_core_dependencies(runtime.core.dependencies)
     effect_result = calculate_equipment_effects(
         request,

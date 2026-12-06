@@ -15,6 +15,7 @@ from rrf_reader import RRFReader, RRFError
 from ro_core import (
     stage19_build_rrf_import_text as _core_stage19_build_rrf_import_text,
     stage19_build_rrf_desktop_json_from_dump_text as _core_stage19_build_rrf_desktop_json_from_dump_text,
+    stage19_rrf_parse_pet_and_ammo_from_text,
 )
 
 
@@ -1375,8 +1376,12 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
     # 5. 直接解析記憶體中的 RRF Items chunks
     extract_equip_chunk(None, json_data, get_itemname, 'EquippedItems', GROUP_NAME_MAP, content=replay_text)
     extract_equip_chunk(None, json_data, get_itemname, 'EquippedShadowItems', Shadow_GROUP_NAME_MAP, content=replay_text)
-    #投擲物品查詢 找到EquipArrowIndex的開頭序號 到InventoryItems物品內的1D01內的第五組就是代號 要反查出物品名稱再匯入json，但是我懶得寫了
-    #extract_equip_chunk(txt_path, json_data, get_itemname,'InventoryItems', NAME_MAP)
+    pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, iteminfo_dict, "data")
+    json_data.update(pet_and_ammo["fields"])
+    for warning in pet_and_ammo["warnings"]:
+        print(f"[rrf to app] ⚠️ {warning}")
+    if pet_and_ammo["warnings"]:
+        QMessageBox.warning(parent, "RRF 匯入提示", "\n".join(pet_and_ammo["warnings"]))
 
 
     # 6. raw 模式沒有 temp.txt，不需要刪除暫存文字檔。

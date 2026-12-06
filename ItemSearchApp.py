@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.10-261206"
+Version = "v0.10.11-261206"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -133,6 +133,27 @@ from PySide6.QtWidgets import (
 )
 
 from ui_style import apply_common_widget_styles
+
+
+class SelectAllOnFocusLineEdit(QLineEdit):
+    """Numeric input that replaces its current value when first selected.
+
+    Stat/refine fields start at ``0``.  Selecting the field should make typing
+    ``14`` replace that value instead of producing ``014``; subsequent clicks
+    while the field is already focused keep the normal cursor behaviour.
+    """
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        # Let Qt finish its focus/mouse dispatch before selecting, otherwise a
+        # mouse press can immediately collapse the selection again.
+        QTimer.singleShot(0, self.selectAll)
+
+    def mousePressEvent(self, event):
+        was_focused = self.hasFocus()
+        super().mousePressEvent(event)
+        if not was_focused:
+            self.selectAll()
 
 
 def _set_windows_app_id():
@@ -8612,6 +8633,16 @@ class ItemSearchApp(QWidget):
         filename = os.path.basename(self.current_file) if self.current_file else "未命名"
         self.setWindowTitle(tr("window.main_with_file", version=Version, filename=filename, Server_area=Server_area))
         self._sync_current_workspace_tab()
+
+    def _include_job_stat_bonus(self) -> bool:
+        """Return whether the current character calculation includes job stats."""
+        checkbox = getattr(self, "include_job_bonus_checkbox", None)
+        return True if checkbox is None else bool(checkbox.isChecked())
+
+    def _configure_calculation_context(self, context):
+        """Apply UI-only calculation switches to a shared Core context."""
+        context.include_job_bonus = self._include_job_stat_bonus()
+        return context
     
     def replace_custom_calc_content(self, *_args, render_output=True, force_recalc=False):
         # 特殊 CheckBox 狀態
@@ -8644,6 +8675,8 @@ class ItemSearchApp(QWidget):
         # === 從 UI 輸入 + 職業 + 裝備效果取各項能力加成 ===
         job_id = self.input_fields["JOB"].currentData()
         job_bonus = job_dict.get(job_id, {}).get("TJobMaxPoint", [])
+        if not self._include_job_stat_bonus():
+            job_bonus = []
         globals()["job_idcore"] = job_dict[job_id]["id"]#取得職業ID代號
         raw_effects = getattr(self, "effect_dict_raw", {})
         base_values = {}
@@ -10549,6 +10582,7 @@ class ItemSearchApp(QWidget):
             "attack_element": 0,
             "hp_percent": 100, "sp_percent": 100,
             "use_logout_hpsp": False,
+            "include_job_bonus": True,
             "damage_multiplier_percent": 100,
             "betelgeuse_def": 0, "betelgeuse_soul": 0,
         }
@@ -11699,6 +11733,8 @@ class ItemSearchApp(QWidget):
             base_int = 0
         job_id = self.input_fields["JOB"].currentData()
         tjob_bonus = job_dict.get(job_id, {}).get("TJobMaxPoint", [])
+        if not self._include_job_stat_bonus():
+            tjob_bonus = []
         shared = _core_stage25_calculate_no_cast_from_effects(
             base_dex=base_dex,
             base_int=base_int,
@@ -11849,6 +11885,8 @@ class ItemSearchApp(QWidget):
         try:
             job_id = self.input_fields["JOB"].currentData()
             tjob_bonus = job_dict.get(job_id, {}).get("TJobMaxPoint", [])
+            if not self._include_job_stat_bonus():
+                tjob_bonus = []
             globals()["GetPureJob"] = job_dict.get(job_id, {}).get("GetPureJob", [])
             #print(f"職業系列id: {GetPureJob}")
             stat_names = ["STR", "AGI", "VIT", "INT", "DEX", "LUK", "POW", "STA", "WIS", "SPL", "CON", "CRT"]
@@ -12454,7 +12492,7 @@ class ItemSearchApp(QWidget):
         if request is None:
             request = self.build_core_equipment_effect_request()
 
-        context = build_desktop_calculation_context()
+        context = self._configure_calculation_context(build_desktop_calculation_context())
         data = EquipmentCalculationData(
             parsed_items=self.parsed_items,
             equipment_data=self.equipment_data,
@@ -12492,7 +12530,7 @@ class ItemSearchApp(QWidget):
         if equipment_request is None or effect_result is None:
             return None
 
-        core_context = build_desktop_calculation_context()
+        core_context = self._configure_calculation_context(build_desktop_calculation_context())
         core_skillbuff_text = ""
         skillbuff_path = os.path.join(get_app_base_dir(), "data", "skillbuff.lua")
         try:
@@ -12984,7 +13022,7 @@ class ItemSearchApp(QWidget):
         # Stage 5 Desktop -> Core equipment calculator
         # Keep the existing precompute on Desktop for now because it still reads
         # Qt controls / job UI. The actual equipment traversal below is Core-only.
-        core_context = build_desktop_calculation_context()
+        core_context = self._configure_calculation_context(build_desktop_calculation_context())
         core_dependencies = build_desktop_core_dependencies()
 
         skillbuff_path = os.path.join("data", "skillbuff.lua")
@@ -14010,6 +14048,12 @@ class ItemSearchApp(QWidget):
             self.sp_slider.setValue(max(0, min(100, int(state.get("sp_percent")))))
         if getattr(self, "use_logout_hpsp_checkbox", None) is not None and "use_logout_hpsp" in state:
             self.use_logout_hpsp_checkbox.setChecked(bool(state.get("use_logout_hpsp")))
+        if getattr(self, "include_job_bonus_checkbox", None) is not None and "include_job_bonus" in state:
+            previous = self.include_job_bonus_checkbox.blockSignals(True)
+            try:
+                self.include_job_bonus_checkbox.setChecked(bool(state.get("include_job_bonus")))
+            finally:
+                self.include_job_bonus_checkbox.blockSignals(previous)
 
         if state.get("damage_multiplier_percent") is not None:
             try:
@@ -14103,6 +14147,7 @@ class ItemSearchApp(QWidget):
             "hp_percent": hp_percent,
             "sp_percent": sp_percent,
             "use_logout_hpsp": bool(getattr(self, "use_logout_hpsp_checkbox", None) is not None and self.use_logout_hpsp_checkbox.isChecked()),
+            "include_job_bonus": self._include_job_stat_bonus(),
             "damage_multiplier_percent": damage_multiplier,
             "betelgeuse_def": betelgeuse_def,
             "betelgeuse_soul": betelgeuse_soul,
@@ -14695,10 +14740,6 @@ class ItemSearchApp(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel(tr("label.character_stats")))
 
-        self.job_equip_checkbox = QCheckBox(tr("checkbox.merge_job_equipment_bonus"))  # ✅ 存成 self.xxx
-        row.addWidget(self.job_equip_checkbox)
-        self.job_equip_checkbox.toggled.connect(self.update_stat_bonus_display)
-
         row.addStretch()
         char_layout.addLayout(row)
         # 儲存加成顯示欄位
@@ -14723,7 +14764,7 @@ class ItemSearchApp(QWidget):
                 mhp_label.setFixedWidth(50)
                 row_layout.addWidget(mhp_label)
 
-                mhp_field = QLineEdit()
+                mhp_field = SelectAllOnFocusLineEdit()
                 mhp_field.setPlaceholderText("MHP (get(200))")
                 mhp_field.editingFinished.connect(self.trigger_total_effect_update)
                 mhp_field.setMaximumWidth(100)
@@ -14735,7 +14776,7 @@ class ItemSearchApp(QWidget):
                 msp_label.setFixedWidth(50)
                 row_layout.addWidget(msp_label)
 
-                msp_field = QLineEdit()
+                msp_field = SelectAllOnFocusLineEdit()
                 msp_field.setPlaceholderText("MSP (get(202))")
                 msp_field.editingFinished.connect(self.trigger_total_effect_update)
                 msp_field.setMaximumWidth(100)
@@ -14965,7 +15006,7 @@ class ItemSearchApp(QWidget):
                 self.skill_btn.clicked.connect(self.open_skill_tree)  # 呼叫你現有的技能樹視窗
                 row_layout.addWidget(self.skill_btn)
             else:
-                field = QLineEdit()
+                field = SelectAllOnFocusLineEdit()
                 if label in default_values:
                     field.setText(str(default_values[label]))
                 field.setPlaceholderText(f"{label} (get({gid}))")
@@ -15036,6 +15077,20 @@ class ItemSearchApp(QWidget):
             
             char_layout.addLayout(row_layout)
             char_layout.setAlignment(Qt.AlignTop)
+
+        # 放在最後一個能力值 CRT 下方，各自獨立一行，不與標題列擠在一起。
+        self.job_equip_checkbox = QCheckBox(tr("checkbox.merge_job_equipment_bonus"))
+        self.job_equip_checkbox.toggled.connect(self.update_stat_bonus_display)
+        char_layout.addWidget(self.job_equip_checkbox)
+
+        # 職業加成預設套用；取消後，素質與傷害計算都只使用基礎值和裝備效果。
+        self.include_job_bonus_checkbox = QCheckBox(
+            tr("checkbox.include_job_stat_bonus", "套用職業加成素質")
+        )
+        self.include_job_bonus_checkbox.setChecked(True)
+        self.include_job_bonus_checkbox.toggled.connect(self.update_stat_bonus_display)
+        self.include_job_bonus_checkbox.toggled.connect(self.trigger_total_effect_update)
+        char_layout.addWidget(self.include_job_bonus_checkbox)
 
 
         tab_widget.addTab(char_scroll, tr("tab.character_stats"))
@@ -15222,7 +15277,7 @@ class ItemSearchApp(QWidget):
             equip_row_layout.addWidget(clear_equip_btn)
 
             # ▶️ 精煉欄位
-            refine_input = QLineEdit()
+            refine_input = SelectAllOnFocusLineEdit()
             refine_input.setPlaceholderText(tr("placeholder.refine"))
             refine_input.setMaximumWidth(40)
             refine_input.setText("0")
@@ -15641,7 +15696,7 @@ class ItemSearchApp(QWidget):
 
 
         # ✅ 全域精煉與階級欄位
-        self.global_refine_input = QLineEdit()
+        self.global_refine_input = SelectAllOnFocusLineEdit()
         self.global_refine_input.setPlaceholderText(tr("placeholder.global_refine"))
         self.global_refine_input.setMaximumWidth(40)
 
