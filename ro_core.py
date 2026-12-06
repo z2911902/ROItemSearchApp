@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.21.99"
+RO_CORE_VERSION = "v0.22.1"
 
 from dataclasses import dataclass, field
 import ast
@@ -248,6 +248,8 @@ class CalculationContext:
 
     enabled_skill_levels: dict[int, int] = field(default_factory=dict)
     used_skill_levels: dict[int, bool] = field(default_factory=dict)
+    input_skill_levels: dict[int, int] | None = None
+    slot_grades: dict[int, int] = field(default_factory=dict)
 
     weapon_level_map: dict[int, int] = field(default_factory=dict)
     armor_level_map: dict[int, int] = field(default_factory=dict)
@@ -286,6 +288,8 @@ class CalculationContext:
             "skill_focus_DEX": getter("skill_focus_DEX", 0),
             "total_AGI": getter("total_AGI", 0),
             "total_DEX": getter("total_DEX", 0),
+            "premium_pc_cafe": getter("premium_pc_cafe", 0),
+            "job_group2": getter("job_group2", None),
         }
         for stat in stat_names:
             for prefix in ("base", "job", "equip", "base_equip", "total"):
@@ -298,6 +302,7 @@ class CalculationContext:
 
         return cls(
             variables=variables,
+            input_skill_levels={},
             enabled_skill_levels=dict_ref("enabled_skill_levels"),
             used_skill_levels=dict_ref("Use_skill_levels"),
             weapon_level_map=dict_ref("global_weapon_level_map"),
@@ -854,6 +859,8 @@ def parse_lua_effects_with_variables(
         variables[f"total_{_stat}"] = context.get(f"total_{_stat}", 0)
 
     skill_delay_accum = {}
+    equipment_temp_values = {}
+    granted_skill_levels = {}
     results = []
     condition_met = True
     indent_stack = []
@@ -908,12 +915,13 @@ def parse_lua_effects_with_variables(
 
     def get_grade_value(slot=None):
         """回傳指定 slot 的階級；同時支援整數 grade 與依 slot 儲存的 dict grade。"""
+        target_slot = current_location_slot if slot is None else int(slot)
+        if slot is not None and target_slot in context.slot_grades:
+            return context.slot_grades[target_slot]
         if isinstance(grade, dict):
-            target_slot = current_location_slot if slot is None else slot
-            try:
-                return grade.get(int(target_slot), 0) if target_slot is not None else 0
-            except Exception:
-                return 0
+            return grade.get(target_slot, 0)
+        if slot is not None and target_slot != current_location_slot:
+            return 0
         try:
             return int(grade or 0)
         except Exception:
@@ -942,6 +950,22 @@ def parse_lua_effects_with_variables(
             expr,
         )
         expr = _RE_PET_RELATIONSHIP.sub(lambda m: str(get_grade_value()), expr)
+        expr = re.sub(r"GetWeaponClass\s*\(\s*(\d+)\s*\)",
+                      lambda m: str(context.weapon_type_map.get(int(m.group(1)), 0)), expr)
+        expr = re.sub(r"GetEquipTempValue\s*\(\s*(\d+)\s*\)",
+                      lambda m: str(equipment_temp_values.get(int(m.group(1)), 0)), expr)
+        expr = re.sub(r"IsPremiumPcCafe\s*\(\s*\)",
+                      str(int(context.get("premium_pc_cafe", 0))), expr)
+        if context.get("job_group2", None) is not None:
+            expr = re.sub(r"CheckJobGroup2\s*\(\s*\)", str(int(context.get("job_group2"))), expr)
+        elif re.fullmatch(r"CheckJobGroup2\(\)\s*==\s*\d+(?:\s+or\s+CheckJobGroup2\(\)\s*==\s*\d+)*", expr):
+            groups = {int(value) for value in re.findall(r"==\s*(\d+)", expr)}
+            if groups == {0, 9, 10, 19, 29}:
+                # TW item 19104 describes this predicate as novice/expanded jobs,
+                # excluding Doram. Resolve its membership from the job lineage.
+                lineage = set(context.pure_jobs)
+                expanded = bool(lineage & {0, 23, 24, 25, 4046}) and 4218 not in lineage
+                expr = str(expanded)
 
         pure_jobs = context.pure_jobs
         expr = re.sub(r"GetPureJob\(\)\s*==\s*(\d+)", lambda m: f"({int(m.group(1))} in {list(pure_jobs)})", expr)
@@ -1170,6 +1194,9 @@ def parse_lua_effects_with_variables(
     for line in lines:
         original_line = line.strip()
         line = original_line.split("--")[0].strip()
+        line = re.sub(r"^local\s+", "", line)
+        if re.match(r"OnStartPretendEquip\s*=", line):
+            continue
         # 輸入層接受 Python 習慣的 elif；解析前統一成 Lua elseif。
         line = re.sub(r"^elif\b", "elseif", line)
         # 把 GetRefineLevel(GetLocation()) 轉為當前部位的 slot ID
@@ -1242,7 +1269,7 @@ def parse_lua_effects_with_variables(
             for idx, val in enumerate(stat_values):
                 if val != 0:
                     name = stat_names_list[idx] if idx < len(stat_names_list) else f"未知{idx}"
-                    results.append(f"{name} +{val}")
+                    results.append(f"{name} {val:+d}")
             continue
 
 
@@ -1251,7 +1278,7 @@ def parse_lua_effects_with_variables(
         # 處理單行 Stat = {...}
         stat_match = re.search(r'Stat\s*=\s*\{([^\}]+)\}', line)
         if stat_match:
-            stat_values = [int(x.strip()) for x in stat_match.group(1).split(",") if x.strip().isdigit()]
+            stat_values = [int(x.strip()) for x in stat_match.group(1).split(",") if x.strip()]
 
             # 嘗試在整體文本中找到 Type
             type_match = re.search(r'Type\s*=\s*"(\w+)"', block_text)
@@ -1287,7 +1314,7 @@ def parse_lua_effects_with_variables(
                     if stat_name in dependencies.require("excluded_stat_names"):
                         continue
 
-                    results.append(f"{stat_name} +{val}")
+                    results.append(f"{stat_name} {val:+d}")
 
 
 
@@ -1373,109 +1400,9 @@ def parse_lua_effects_with_variables(
             continue
 
 
-        # 支援多個 GetRefineLevel 連加 (先處理多段再處理單段)
-        multi_refine_assign = re.match(
-            r"(\w+)\s*=\s*GetRefineLevel\((\d+)\)((?:\s*\+\s*GetRefineLevel\((\d+)\))+)", line)
-        if multi_refine_assign:
-            var = multi_refine_assign.group(1)
-            slots = re.findall(r"GetRefineLevel\((\d+)\)", line)
-            try:
-                value = sum([refine_inputs.get(int(slot), 0) for slot in slots])
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（GetRefineLevel({'+'.join(slots)})）")
-            except Exception as e:
-                results.append(f"⚠️ 無法計算 `{var}` = GetRefineLevel({' + '.join(slots)})，錯誤：{e}")
-            continue
-
-        # 新增對 temp = GetRefineLevel(...) 的處理邏輯
-        refine_assign = re.match(r"(\w+)\s*=\s*GetRefineLevel\((\d+)\)", line)
-        if refine_assign:
-            var, slot = refine_assign.groups()
-            try:
-                value = refine_inputs.get(int(slot), 0)
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（GetRefineLevel({slot})）")
-            except:
-                results.append(f"⚠️ 無法計算 `{var}` = GetRefineLevel({slot})")
-            continue
-            
-
-
-        # 新增對 temp = GetEquipGradeLevel(...) 的處理邏輯
-        grade_assign = re.match(r"(\w+)\s*=\s*GetEquipGradeLevel\((\d+)\)", line)
-        if grade_assign:
-            var, slot = grade_assign.groups()
-            try:
-                # 如果 grade 是 dict，取對應部位；否則直接用整數
-                value = get_grade_value(slot)
-                #print(f"[DEBUG] slot {slot} 的 grade 值: {value} 來源: {original_line.strip()}")
-                
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（GetEquipGradeLevel({slot})）")
-            except:
-                results.append(f"⚠️ 無法計算 `{var}` = GetEquipGradeLevel({slot})")
-            continue
-
-        # 新增對 temp = GetEquipArmorLv(...) 的處理邏輯
-        armor_assign = re.match(r"(\w+)\s*=\s*GetEquipArmorLv\((\d+)\)", line)
-        if armor_assign:
-            var, slot = armor_assign.groups()
-            try:
-                slot_i = int(slot)
-                # 從全域表拿該部位的「防具等級」；沒設定就預設 0
-                value = context.armor_level_map.get(slot_i, 0)
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（GetEquipArmorLv({slot})）")
-            except:
-                results.append(f"⚠️ 無法計算 `{var}` = GetEquipArmorLv({slot})")
-            continue
-
-        # 新增對 temp = GetWeaponClass(...) 的處理邏輯
-        weapon_type_name = re.match(r"(\w+)\s*=\s*GetWeaponClass\((\d+)\)", line)
-        if weapon_type_name:
-            var, slot = weapon_type_name.groups()
-            try:
-                slot_i = int(slot)
-                # 從全域表取得該武器的位置類別，沒有設定則預設 0
-                value = context.weapon_type_map.get(slot_i, 0)
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（GetWeaponClass({slot})）")
-            except:
-                results.append(f"⚠️ 無法計算 `{var}` = GetWeaponClass({slot})")
-            continue
-
-        # 新增對 temp = GetEquipWeaponLv(...) 的處理邏輯
-        weapon_Lv_name = re.match(r"(\w+)\s*=\s*GetEquipWeaponLv\((\d+)\)", line)
-        if weapon_Lv_name:
-            var, slot = weapon_Lv_name.groups()
-            try:
-                slot_i = int(slot)
-                # 從全域表取得該武器的位置類別，沒有設定則預設 0
-                value = context.weapon_level_map.get(slot_i, 0)
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（GetEquipWeaponLv({slot})）")
-            except:
-                results.append(f"⚠️ 無法計算 `{var}` = GetEquipWeaponLv({slot})")
-            continue
-        
-        # math.floor(...) 指定變數
-        var_math = re.match(r"(\w+)\s*=\s*math\.floor\((.+)\)", line)
-        if var_math:
-            var, expr = var_math.groups()
-            normalized_expr = normalize_lua_expr(expr, variables, get_values, refine_inputs)
-            try:
-                value = safe_eval_expr(f"math.floor({expr})", variables, get_values, refine_inputs, grade)
-                if isinstance(value, str):
-                    raise ValueError(value)
-                variables[var] = value
-                results.append(f"📌 `{var}` = {value}（floor({normalized_expr})）")
-            except Exception as e:
-                results.append(f"⚠️ 無法計算 `{var}` = floor({normalized_expr})，錯誤：{e}")
-            continue
-
         # 一般變數指定
         var_assign = re.match(r"(\w+)\s*=\s*(.+)", line)
-        if var_assign and not var_math:
+        if var_assign:
             if not condition_met:
                 results.append(f"⛔ 已跳過（條件不成立）: {original_line}")
                 continue  # 不執行此行
@@ -1505,13 +1432,26 @@ def parse_lua_effects_with_variables(
             {"name": "技能", "map": "skill_map"},
             {"name": "等級", "type": "value"}
         ])
-        enable_skill = re.match(r"EnableSkill\((\d+),\s*(\d+)\)", line)
+        temp_args = get_lua_call_args("SetEquipTempValue", line)
+        if temp_args and condition_met:
+            index = eval_lua_arg(temp_args, 0)
+            value = eval_lua_arg(temp_args, 1)
+            if isinstance(index, int) and isinstance(value, int):
+                equipment_temp_values[index] = value
+            else:
+                results.append(f"⚠️ 無法計算暫存值: {original_line}")
+            continue
+
+        enable_skill = get_lua_call_args("EnableSkill", line)
         if enable_skill and condition_met:
-            skill_id, level = enable_skill.groups()
-            skill_id = int(skill_id)
-            level = int(level)
+            skill_id = eval_lua_arg(enable_skill, 0)
+            level = eval_lua_arg(enable_skill, 1)
+            if not isinstance(skill_id, int) or not isinstance(level, int):
+                results.append(f"⚠️ 無法計算技能等級: {original_line}")
+                continue
+            level = max(level, _stage17_int(context.enabled_skill_levels.get(skill_id, 0)))
             skill_name = dependencies.require("skill_map").get(skill_id, f"技能ID {skill_id}")
-            results.append(f"可使用【{skill_name}】Lv.{level}")
+            granted_skill_levels[skill_name] = max(level, granted_skill_levels.get(skill_name, 0))
             # ➕ 記錄技能等級
             context.enabled_skill_levels[skill_id] = level
             continue
@@ -1773,7 +1713,7 @@ def parse_lua_effects_with_variables(
             continue
 
         #掉寶機率ReceiveItem_Equip(value)
-        Item_attack = re.match(r"(Add|Sub)ReceiveItem_Equip\(\s*(.+?)\s*\)", line)
+        Item_attack = re.match(r"(Add|Sub)ReceiveItem_Equip\(\s*(.+)\s*\)", line)
         if Item_attack and condition_met:
             op, value_expr = Item_attack.group(1,2)
             value_expr = safe_eval_expr(value_expr, variables, get_values, refine_inputs, grade)
@@ -1877,7 +1817,7 @@ def parse_lua_effects_with_variables(
         ])
 
         # AddMdamage_Class / SubMdamage_Class 合併處理
-        mdamage_class = re.match(r"(Add|Sub)Mdamage_Class\(\s*(\d+)\s*,\s*(.+?)\s*\)", line)
+        mdamage_class = re.match(r"(Add|Sub)Mdamage_Class\(\s*(\d+)\s*,\s*(.+)\s*\)", line)
         if mdamage_class and condition_met:
             op, class_id, value_expr = mdamage_class.groups()
             class_name = dependencies.require("class_map").get(int(class_id), f"階級{class_id}")
@@ -1892,7 +1832,7 @@ def parse_lua_effects_with_variables(
             {"name": "階級", "map": "class_map"},
             {"name": "數值%", "type": "value"}
         ])
-        ignore_mdef = re.match(r"SetIgnoreMdefClass\((\d+),\s*(.+?)\)", line)
+        ignore_mdef = re.match(r"SetIgnoreMdefClass\((\d+),\s*(.+)\)", line)
         if ignore_mdef and condition_met:
             class_id, value_expr = ignore_mdef.groups()
             class_name = dependencies.require("class_map").get(int(class_id), f"階級{class_id}")
@@ -1905,7 +1845,7 @@ def parse_lua_effects_with_variables(
             {"name": "種族", "map": "race_map"},
             {"name": "數值%", "type": "value"}
         ])
-        ignore_mdef_race = re.match(r"SetIgnoreMdefRace\((\d+),\s*(.+?)\)", line)
+        ignore_mdef_race = re.match(r"SetIgnoreMdefRace\((\d+),\s*(.+)\)", line)
         if ignore_mdef_race and condition_met:
             race_id, value_expr = ignore_mdef_race.groups()
             race_name = dependencies.require("race_map").get(int(race_id), f"種族{race_id}")
@@ -1918,7 +1858,7 @@ def parse_lua_effects_with_variables(
             {"name": "種族", "map": "race_map"},
             {"name": "數值%", "type": "value"}
         ])
-        ignore_mres_race = re.match(r"(Add|Sub)Ignore_MRES_RacePercent\((\d+),\s*(.+?)\)", line)
+        ignore_mres_race = re.match(r"(Add|Sub)Ignore_MRES_RacePercent\((\d+),\s*(.+)\)", line)
         if ignore_mres_race and condition_met:
             op, race_id, value_expr = ignore_mres_race.groups()
             race_name = dependencies.require("race_map").get(int(race_id), f"種族{race_id}")
@@ -1957,7 +1897,7 @@ def parse_lua_effects_with_variables(
             {"name": "數值%", "type": "value"}
         ])
         #修煉ATK WeaponMasteryATK(value)
-        MasteryATK_dmg = re.match(r"WeaponMasteryATK\(\s*(.+?)\s*\)", line)
+        MasteryATK_dmg = re.match(r"WeaponMasteryATK\(\s*(.+)\s*\)", line)
         if MasteryATK_dmg and condition_met:
             value_expr = MasteryATK_dmg.group(1)
             value_expr = safe_eval_expr(value_expr, variables, get_values, refine_inputs, grade)
@@ -1965,7 +1905,7 @@ def parse_lua_effects_with_variables(
             continue
 
         #神威特殊atk SpecialATK
-        KamuiATK_dmg = re.match(r"Kamui_SpecialATK\(\s*(.+?)\s*\)", line)
+        KamuiATK_dmg = re.match(r"Kamui_SpecialATK\(\s*(.+)\s*\)", line)
         if KamuiATK_dmg and condition_met:
             value_expr = KamuiATK_dmg.group(1)
             value_expr = safe_eval_expr(value_expr, variables, get_values, refine_inputs, grade)
@@ -1976,7 +1916,7 @@ def parse_lua_effects_with_variables(
             {"name": "數值%", "type": "value"}
         ])
         #誘導攻擊機率AddGuideAttack(value)
-        guide_attack = re.match(r"AddGuideAttack\(\s*(.+?)\s*\)", line)
+        guide_attack = re.match(r"AddGuideAttack\(\s*(.+)\s*\)", line)
         if guide_attack and condition_met:
             value_expr = guide_attack.group(1)
             value_expr = safe_eval_expr(value_expr, variables, get_values, refine_inputs, grade)
@@ -2131,7 +2071,7 @@ def parse_lua_effects_with_variables(
             {"name": "目標", "map": "unit_map"},
             {"name": "數值%", "type": "value"}
         ])
-        class_dmg = re.match(r"Class(Add|Sub)Damage\(\s*(\d+)\s*,\s*1\s*,\s*(.+?)\s*\)", line)
+        class_dmg = re.match(r"Class(Add|Sub)Damage\(\s*(\d+)\s*,\s*1\s*,\s*(.+)\s*\)", line)
         if class_dmg and condition_met:
             op, class_id, expr_src = class_dmg.groups()
             class_name = dependencies.require("class_map").get(int(class_id), f"階級{class_id}")
@@ -2144,7 +2084,7 @@ def parse_lua_effects_with_variables(
         ignore_class = re.match(r"SetIgnoreDEFClass\((\d+)\)", line)
         if ignore_class and condition_met:
             class_name = dependencies.require("class_map").get(int(ignore_class.group(1)), f"階級{ignore_class.group(1)}")
-            results.append(f"無視 {class_name} 階級的物理防禦")
+            results.append(f"無視 {class_name} 階級的物理防禦 +100%")
             continue
 
         # SetIgnoreDefClass_Percent(class_id, value)
@@ -2152,7 +2092,7 @@ def parse_lua_effects_with_variables(
             {"name": "階級", "map": "class_map"},
             {"name": "數值%", "type": "value"}
         ])
-        ignore_class_pct = re.match(r"SetIgnoreDefClass_Percent\((\d+),\s*(.+?)\)", line)
+        ignore_class_pct = re.match(r"SetIgnoreDefClass_Percent\((\d+),\s*(.+)\)", line)
         if ignore_class_pct and condition_met:
             class_id, value_expr = ignore_class_pct.groups()
             class_name = dependencies.require("class_map").get(int(class_id), f"階級{class_id}")
@@ -2165,7 +2105,7 @@ def parse_lua_effects_with_variables(
             {"name": "種族", "map": "race_map"},
             {"name": "數值%", "type": "value"}
         ])
-        ignore_race_pct = re.match(r"SetIgnoreDefRace_Percent\((\d+),\s*(.+?)\)", line)
+        ignore_race_pct = re.match(r"SetIgnoreDefRace_Percent\((\d+),\s*(.+)\)", line)
         if ignore_race_pct and condition_met:
             race_id, value_expr = ignore_race_pct.groups()
             race_name = dependencies.require("race_map").get(int(race_id), f"種族{race_id}")
@@ -2178,7 +2118,7 @@ def parse_lua_effects_with_variables(
             {"name": "種族", "map": "race_map"},
             {"name": "數值%", "type": "value"}
         ])
-        ignore_res_race = re.match(r"(Add|Sub)Ignore_RES_RacePercent\((\d+),\s*(.+?)\)", line)
+        ignore_res_race = re.match(r"(Add|Sub)Ignore_RES_RacePercent\((\d+),\s*(.+)\)", line)
         if ignore_res_race and condition_met:
             op, race_id, value_expr = ignore_res_race.groups()
             race_name = dependencies.require("race_map").get(int(race_id), f"種族{race_id}")
@@ -2226,7 +2166,7 @@ def parse_lua_effects_with_variables(
         if WP_INVESTIGATE_dmg and condition_met:
             results.append(f"武器浸透勁效果")
             results.append(f"無視 全種族 型怪的物理防禦 +100%")
-            #context.used_skill_levels[266] = True #會跟目前裝備衝突 改到計算內處理
+            context.used_skill_levels[266] = True
             continue
 
         #部位
@@ -2291,8 +2231,7 @@ def parse_lua_effects_with_variables(
             if amount is None:
                 results.append(f"{pool}吸收 {sign}{rate}%")
             else:
-                results.append(f"{pool}吸收機率 {sign}{rate}%")
-                results.append(f"{pool}吸收量 {sign}{amount}%")
+                results.append(f"{pool}吸收（傷害的{amount}%）機率 {sign}{rate}%")
             continue
 
         # SP 消耗 Add/SubSPconsumption(value)，以及大小寫技能版本 add/subspconsumption(value, skill_id)
@@ -2477,7 +2416,7 @@ def parse_lua_effects_with_variables(
 
 
         # 受到階級敵人傷害 Add/SubClassAddDamage(class_id, 0, value)
-        class_dmg = re.match(r"Class(Add|Sub)Damage\(\s*(\d+)\s*,\s*0\s*,\s*(.+?)\s*\)", line)
+        class_dmg = re.match(r"Class(Add|Sub)Damage\(\s*(\d+)\s*,\s*0\s*,\s*(.+)\s*\)", line)
         if class_dmg and condition_met:
             op, class_id, expr_src = class_dmg.groups()
             class_name = dependencies.require("class_map").get(int(class_id), f"階級{class_id}")
@@ -2552,16 +2491,20 @@ def parse_lua_effects_with_variables(
         #     continue
 
         # 對種族 CRI Add/SubCRIPercent_Race(race, value)
-        dependencies.register_function("AddCRIPercent_Race", "增加對種族CRI", [{"name": "種族", "map": "race_map"}, {"name": "數值%", "type": "value"}])
-        dependencies.register_function("SubCRIPercent_Race", "減少對種族CRI", [{"name": "種族", "map": "race_map"}, {"name": "數值%", "type": "value"}])
+        dependencies.register_function("AddCRIPercent_Race", "增加對種族CRI", [{"name": "種族", "map": "race_map"}, {"name": "CRI × 10", "type": "value"}])
+        dependencies.register_function("SubCRIPercent_Race", "減少對種族CRI", [{"name": "種族", "map": "race_map"}, {"name": "CRI × 10", "type": "value"}])
         cri_race = re.match(r"(Add|Sub)CRIPercent_Race\s*\((.*)\)\s*$", line)
         if cri_race and condition_met:
             op, args_text = cri_race.groups()
             args = split_lua_args(args_text)
             race_name = map_int_arg(args, 0, dependencies.require("race_map"), "種族")
-            val = eval_lua_arg(args, 1, 0)
-            sign = "+" if op == "Add" else "-"
-            results.append(f"對 {race_name} 型怪的CRI {sign}{val}%")
+            value = eval_lua_arg(args, 1, 0)
+            if isinstance(value, int):
+                # 台版 EquipmentPropertiesOrder：原始值以 0.1 CRI 為單位。
+                cri = value / 10 if op == "Add" else -value / 10
+                results.append(f"對 {race_name} 型怪的CRI {cri:+g}")
+            else:
+                results.append(f"⚠️ 無法計算種族 CRI: {original_line}")
             continue
 
         # 反射類
@@ -2726,19 +2669,20 @@ def parse_lua_effects_with_variables(
 #物理(物理反射%、對屬性減少傷害、對某種族的CRI+%
 #魔法(魔法反射
 #================以下判斷失敗或不成立區塊
-        IGNORE_PREFIXES = ("local ", "Stat ", "{Type ", "}")
+        IGNORE_PREFIXES = ("local ", "Stat ", "{Type ", "{Item ", "}")
 
-        if not hide_unrecognized:
-            stripped = original_line.strip()
-            if stripped and not stripped.startswith("--"):
-                if not condition_met:
-                    results.append(f"⛔ 已跳過（條件不成立）: {original_line}")
-                else:
-                    if stripped.startswith(IGNORE_PREFIXES):
-                        continue
+        stripped = original_line.strip()
+        if stripped and not stripped.startswith("--"):
+            if not condition_met:
+                results.append(f"⛔ 已跳過（條件不成立）: {original_line}")
+            else:
+                if stripped.startswith(IGNORE_PREFIXES):
+                    continue
+                results.append(f"🟡line解析 無法辨識: {original_line}")
 
-                    results.append(f"🟡line解析 無法辨識: {original_line}")
 
+    for skill_name, level in granted_skill_levels.items():
+        results.append(f"可使用【{skill_name}】Lv.{level}")
 
     for skill_name, total_ms in skill_delay_accum.items():
         sec = abs(total_ms) / 1000
@@ -2767,7 +2711,8 @@ def parse_lua_effects_with_variables(
                 key = match.group(1).strip()
                 value = float(match.group(2))
                 suffix = match.group(3) or ""
-                combined[(key, suffix)] += value
+                previous = combined.get((key, suffix))
+                combined[(key, suffix)] = _combine_effect_value(key, suffix, previous, value)
             else:
                 final_lines.append(line)
 
@@ -2798,6 +2743,11 @@ def parse_lua_effects_with_variables(
         return filtered
 
    
+    diagnostics = [str(line) for line in results
+                   if any(token in str(line) for token in ("無法辨識", "無法解析", "無法計算"))]
+    context.variables.setdefault("_lua_warnings", []).extend(diagnostics)
+    if hide_unrecognized:
+        results = [line for line in results if line not in diagnostics]
     final_results = combine_effects(results) if hide_unrecognized else results
     return filter_hidden_effects(final_results)
 # === STAGE 3 LUA PARSER 結束 ===
@@ -2881,7 +2831,9 @@ def normalize_effect_key(key: str) -> str:
 
 
 def try_extract_effect(line: str):
-    """依舊版 Desktop 語意解析一行已渲染效果文字。"""
+    """Parse rendered numeric effects, excluding parser diagnostics."""
+    if str(line).startswith(("📌", "✅", "❌", "⚠️", "🟡", "⛔")):
+        return None
     line = str(line)
 
     match = re.match(r"(.+?)\s*([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))%$", line)
@@ -2893,9 +2845,10 @@ def try_extract_effect(line: str):
     if match:
         return match.group(1).strip(), float(match.group(2)), "秒"
 
-    match = re.match(r"(.+?)\s*([+-]?[0-9]+)$", line)
+    match = re.match(r"(.+?)\s*([+-]?[0-9]+(?:\.[0-9]+)?)$", line)
     if match:
-        return match.group(1).strip(), int(match.group(2)), ""
+        number = match.group(2)
+        return match.group(1).strip(), float(number) if "." in number else int(number), ""
 
     return None
 
@@ -3071,6 +3024,16 @@ def _sorted_effect_items(
     return list(effect_dict.items())
 
 
+def _combine_effect_value(key, unit, previous, value):
+    if previous is None:
+        return value
+    if unit == "%" and key.endswith("固定詠唱時間"):
+        return min(previous, value)
+    if key.startswith("可使用【") and key.endswith("Lv."):
+        return max(previous, value)
+    return previous + value
+
+
 def build_effect_totals(
     effect_dict: dict[tuple[str, str], list[tuple[float | int, str]]],
     *,
@@ -3084,7 +3047,10 @@ def build_effect_totals(
         sort_mode=sort_mode,
         custom_sort_orders=custom_sort_orders,
     ):
-        total = sum(value for value, _ in entries)
+        total = None
+        for value, _ in entries:
+            total = _combine_effect_value(key, unit, total, value)
+        total = total if total is not None else 0
         if unit == "秒":
             # 詠唱效果原始資料以毫秒計；總效果顯示不可捨去至 0.1 秒。
             total = round(total, 3 if "詠唱" in key else 1)
@@ -3179,6 +3145,8 @@ def _iter_item_ids_by_name(
     name: str,
 ):
     """依舊版 Desktop 相同的插入順序逐一產生所有符合的 ID。"""
+    if not name:
+        return
     for item_id, item in parsed_items.items():
         if item.get("name") == name:
             yield item_id
@@ -3250,6 +3218,8 @@ def _add_combo_effect_lines_legacy(
 ) -> None:
     """保留舊版 display_all_effects() 使用的 combo-total 正則語意。"""
     for line in lines:
+        if str(line).startswith(("📌", "✅", "❌", "⚠️", "🟡", "⛔")):
+            continue
         match = re.match(r"(.+?) ([+\-]?\d+(?:\.\d+)?)(%|秒)?", str(line))
         if not match:
             continue
@@ -3280,7 +3250,7 @@ def _apply_skillbuff_text_into_effect_dict(
         return context.enabled_skill_levels.get(skill_id, 0)
 
     # 保留舊版迭代語意：直接使用目前的 enabled-skill dictionary。
-    for skill_id, level in context.enabled_skill_levels.items():
+    for skill_id, level in list(context.enabled_skill_levels.items()):
         pattern = rf"\[{skill_id}\]\s*=\s*\{{(.*?)\}}"
         match = re.search(pattern, content, re.DOTALL)
         if not match:
@@ -3361,6 +3331,50 @@ def validate_iteminfo_equipment_request(request, parsed_items):
         raise ValueError("裝備部位不符：\n" + "\n".join(errors))
 
 
+def _prepare_equipment_context(request, data, context):
+    """Build every slot's metadata before evaluating cross-slot Lua queries."""
+    for mapping in (context.weapon_level_map, context.armor_level_map,
+                    context.weapon_type_map, context.armor_weapon_map,
+                    context.weapon_atk_map, context.weapon_matk_map,
+                    context.slot_item_id_map, context.slot_grades):
+        mapping.clear()
+    for slot in request.slots:
+        context.slot_grades[slot.slot_id] = slot.grade
+        context.slot_item_id_map[slot.slot_id] = 0
+        for item_id in _iter_item_ids_by_name(data.parsed_items, slot.equip_name):
+            block = data.equipment_data.get(item_id, "")
+            context.slot_item_id_map[slot.slot_id] = item_id
+            kind = re.search(r'Type\s*=\s*"([^"]+)"', block)
+            stat = re.search(r'Stat\s*=\s*\{([^}]*)\}', block, re.S)
+            if not kind or not stat:
+                continue
+            equip_type = kind.group(1)
+            context.armor_weapon_map[slot.slot_id] = equip_type
+            values = [int(value.strip()) for value in stat.group(1).split(",") if value.strip()]
+            names = data.stat_name_sets.get(equip_type, [])
+            metadata = dict(zip(names, values))
+            context.weapon_level_map[slot.slot_id] = metadata.get("武器等級", 0)
+            context.armor_level_map[slot.slot_id] = metadata.get("防具等級", 0)
+            context.weapon_type_map[slot.slot_id] = metadata.get("武器類型", 0)
+            context.weapon_atk_map[slot.slot_id] = metadata.get("武器ATK", 0)
+            context.weapon_matk_map[slot.slot_id] = metadata.get("武器MATK", 0)
+
+
+def _sync_equipment_stat_context(request, data, context, effect_dict):
+    try:
+        job_id = int(request.get_values.get(19, 0) or 0)
+    except (TypeError, ValueError):
+        job_id = 0
+    job = data.job_dict.get(job_id, data.job_dict.get(str(job_id), {})) or {}
+    values = calculate_stat_breakdown(
+        get_values=request.get_values, job_bonus=job.get("TJobMaxPoint", []),
+        effect_dict=effect_dict, integer_effects=True,
+    )
+    for stat, breakdown in values.items():
+        context.variables[f"equip_{stat}"] = breakdown["equip"]
+        context.variables[f"total_{stat}"] = breakdown["total"]
+
+
 def calculate_equipment_effects(
     request: EquipmentEffectRequest,
     data: EquipmentCalculationData,
@@ -3388,47 +3402,59 @@ def calculate_equipment_effects(
         refine_inputs=request.refine_inputs,
     )
 
-    # EnableSkill 是角色技能樹提供給 GetSkillLevel() 使用的本輪狀態。
-    # 技能樹目前存放在「技能」slot 的 note；裝備 / 卡片會比該 slot 更早解析，
-    # 因此必須在任何裝備效果執行前先建立技能等級表，避免 GetSkillLevel() 讀到 0。
-    # 只預掃「技能」slot，避免把一般裝備內帶條件的 EnableSkill() 提前套用。
+    _prepare_equipment_context(request, data, context)
+    precompute_base_equipment_stats(request, data, context=context, dependencies=dependencies)
+    if context.input_skill_levels is None:
+        context.input_skill_levels = dict(context.enabled_skill_levels)
     context.enabled_skill_levels.clear()
-    for slot in request.slots:
-        if slot.part_name != "技能" or not slot.note:
-            continue
-        for raw_skill_id, raw_skill_lv in re.findall(
-            r"\bEnableSkill\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)",
-            slot.note,
-        ):
-            context.enabled_skill_levels[int(raw_skill_id)] = int(raw_skill_lv)
-
-    # UseSkill 是「本輪計算」的暫態狀態。Desktop bridge 可能讓這個 dict
-    # 直接指向舊版全域 Use_skill_levels，因此每輪都必須先清掉上一輪殘留，
-    # 否則取消技能後仍可能被 GUSklv() 判定為已使用。
+    context.enabled_skill_levels.update(context.input_skill_levels)
     context.used_skill_levels.clear()
+    context.variables["_lua_warnings"] = []
 
-    # 先建立本輪所有已選技能的 UseSkill 狀態，再解析裝備 / 技能效果。
-    # 這讓 GUSklv(skill_id) 不受 all_skill_entries 的排列順序影響：
-    # 即使「精靈控制」排在「召喚元素」前面，第一輪也能直接讀到 5375。
+    # Evaluate the skill-tree note with its conditions before equipment queries.
+    # Evaluating expressions here avoids registering skills inside false branches.
+    for slot in request.slots:
+        if slot.part_name == "技能" and slot.note:
+            _parse_effect_block_for_equipment_calc(
+                slot.note, request, data, grade=slot.grade,
+                current_location_slot=slot.slot_id, context=context, dependencies=dependencies,
+            )
+
     enabled_names = set(request.enabled_skill_names)
+    selected_skills = []
     for skill_name, entry in data.skill_entries.items():
-        if skill_name not in enabled_names:
-            continue
-        code = entry.get("code", [])
-        code_block = code if isinstance(code, str) else "\n".join(code)
-        for used_skill_id in re.findall(
-            r"\bUseSkill\s*\(\s*(\d+)\s*\)",
-            code_block,
-        ):
-            context.used_skill_levels[int(used_skill_id)] = True
+        if skill_name in enabled_names:
+            code = entry.get("code", [])
+            block = code if isinstance(code, str) else "\n".join(code)
+            selected_skills.append((skill_name, entry, block))
+            _parse_effect_block_for_equipment_calc(
+                block, request, data, grade=0, current_location_slot=None,
+                context=context, dependencies=dependencies,
+            )
 
-    # Stage 6：在解析 Lua 前先建立 base / job / base-equipment Stat context。
-    precompute_base_equipment_stats(
-        request,
-        data,
-        context=context,
-        dependencies=dependencies,
-    )
+    # Equipment scripts may grant a skill that another equipped item reads
+    # with GetSkillLevel().  Resolve all such grants before the real effect
+    # pass so the result does not depend on the order of request.slots.
+    prepass_seen: set[tuple[int, int]] = set()
+    for slot in request.slots:
+        for name in [slot.equip_name, *slot.cards]:
+            for item_id in _iter_item_ids_by_name(data.parsed_items, name):
+                marker = (slot.slot_id, item_id)
+                if marker in prepass_seen:
+                    continue
+                block = data.equipment_data.get(item_id)
+                if not block:
+                    continue
+                prepass_seen.add(marker)
+                _parse_effect_block_for_equipment_calc(
+                    block,
+                    request,
+                    data,
+                    grade=slot.grade,
+                    current_location_slot=slot.slot_id,
+                    context=context,
+                    dependencies=dependencies,
+                )
 
     effect_dict: dict[tuple[str, str], list[tuple[float | int, str]]] = {}
     warnings: list[str] = []
@@ -3436,12 +3462,6 @@ def calculate_equipment_effects(
     triggered_combos: set[int] = set()
     triggered_combo_ids: list[int] = []
     legacy_grade: Any = 0
-
-    # 舊版 Desktop 會先清空所有裝備部位，再重新建立 map。
-    slot_ids = set(request.refine_inputs.keys())
-    slot_ids.update(slot.slot_id for slot in request.slots)
-    for slot_id in slot_ids:
-        context.slot_item_id_map[slot_id] = 0
 
     # 裝備 / 卡片 / 手動輸入的附加效果文字。
     for slot in request.slots:
@@ -3495,26 +3515,6 @@ def calculate_equipment_effects(
             )
             add_effect_lines(effect_dict, lines, f"{slot.part_name}：詞條")
 
-    # 已啟用技能 / 料理資料；正式效果仍保留 skill_entries 原始順序。
-    # UseSkill 狀態已在本輪前置掃描完成，因此 GUSklv() 不再依賴這裡的先後順序。
-    for skill_name, entry in data.skill_entries.items():
-        if skill_name not in enabled_names:
-            continue
-        code = entry.get("code", [])
-        code_block = code if isinstance(code, str) else "\n".join(code)
-        legacy_grade = 0
-        lines = _parse_effect_block_for_equipment_calc(
-            code_block,
-            request,
-            data,
-            grade=0,
-            current_location_slot=None,
-            context=context,
-            dependencies=dependencies,
-        )
-        source = f"{entry.get('type', '技能')}：{skill_name}"
-        _add_numeric_only_effect_lines(effect_dict, lines, source)
-
     # 比照 Desktop，直接由名稱收集已裝備 ID（裝備 + 卡片）。
     equipped_ids: set[int] = set()
     for slot in request.slots:
@@ -3525,11 +3525,16 @@ def calculate_equipment_effects(
                 equipped_ids.update(_iter_item_ids_by_name(data.parsed_items, card_name))
 
     grade_map = {slot.slot_id: slot.grade for slot in request.slots}
-    # 舊版 display_all_effects 會把迴圈最後一個 part_name 給 combo 的 GetLocation() 使用。
-    # 保留這個可觀察行為，避免 combo 計算在重構時被悄悄改變。
-    legacy_combo_slot = request.slots[-1].slot_id if request.slots else None
+    # A combo executes at the slot of an item referencing it. Resolve a stable
+    # owner even when the caller omits empty slots or changes request ordering.
+    item_slots = {}
+    ordered_slots = sorted(request.slots, key=lambda slot: (slot.slot_id != 4, slot.slot_id))
+    for slot in ordered_slots:
+        for name in [slot.equip_name, *slot.cards]:
+            for item_id in _iter_item_ids_by_name(data.parsed_items, name):
+                item_slots.setdefault(item_id, slot.slot_id)
 
-    for item_id in equipped_ids:
+    for item_id in sorted(equipped_ids, key=lambda value: (item_slots.get(value) != 4, value)):
         block_text = data.equipment_data.get(item_id)
         if not block_text:
             continue
@@ -3551,7 +3556,7 @@ def calculate_equipment_effects(
                 request,
                 data,
                 grade=grade_map,
-                current_location_slot=legacy_combo_slot,
+                current_location_slot=item_slots.get(item_id),
                 context=context,
                 dependencies=dependencies,
             )
@@ -3569,6 +3574,18 @@ def calculate_equipment_effects(
 
             _add_combo_effect_lines_legacy(effect_dict, lines, source_label)
 
+    deferred_skills = []
+    _sync_equipment_stat_context(request, data, context, effect_dict)
+    for skill_name, entry, block in selected_skills:
+        if re.search(r"\btotal_(?:STR|AGI|VIT|INT|DEX|LUK|POW|STA|WIS|SPL|CON|CRT)\b", block):
+            deferred_skills.append((skill_name, entry, block))
+            continue
+        lines = _parse_effect_block_for_equipment_calc(
+            block, request, data, grade=0, current_location_slot=None,
+            context=context, dependencies=dependencies,
+        )
+        _add_numeric_only_effect_lines(effect_dict, lines, f"{entry.get('type', '技能')}：{skill_name}")
+
     # 被動技能 buff 刻意放在最後，與舊版 Desktop 順序一致。
     _apply_skillbuff_text_into_effect_dict(
         effect_dict,
@@ -3578,6 +3595,16 @@ def calculate_equipment_effects(
         context=context,
         dependencies=dependencies,
     )
+
+    _sync_equipment_stat_context(request, data, context, effect_dict)
+    for skill_name, entry, block in deferred_skills:
+        lines = _parse_effect_block_for_equipment_calc(
+            block, request, data, grade=0, current_location_slot=None,
+            context=context, dependencies=dependencies,
+        )
+        _add_numeric_only_effect_lines(effect_dict, lines, f"{entry.get('type', '技能')}：{skill_name}")
+    _sync_equipment_stat_context(request, data, context, effect_dict)
+    warnings.extend(dict.fromkeys(context.variables.get("_lua_warnings", [])))
 
     # 計算資料永遠由完整 effect_dict 建立。
     totals = build_effect_totals(
@@ -3812,7 +3839,10 @@ def precompute_base_equipment_stats(
                 if stat_name in base_equipment_stats:
                     base_equipment_stats[stat_name] += value
 
-    job_id = request.get_values.get(19, 0)
+    try:
+        job_id = int(request.get_values.get(19, 0) or 0)
+    except (TypeError, ValueError):
+        job_id = 0
     job_info = data.job_dict.get(job_id, {}) if isinstance(data.job_dict, dict) else {}
     job_bonus = job_info.get("TJobMaxPoint", []) or []
     pure_jobs = job_info.get("GetPureJob", []) or []
@@ -3834,6 +3864,8 @@ def precompute_base_equipment_stats(
         context.variables[f"base_{stat}"] = values["base"]
         context.variables[f"job_{stat}"] = values["job"]
         context.variables[f"base_equip_{stat}"] = values["base_equip"]
+        context.variables[f"equip_{stat}"] = values["base_equip"]
+        context.variables[f"total_{stat}"] = values["base"] + values["job"] + values["base_equip"]
     skill_focus_agi = stat_breakdown["AGI"]["focus"]
     skill_focus_dex = stat_breakdown["DEX"]["focus"]
     context.variables["skill_focus_AGI"] = skill_focus_agi
@@ -4077,8 +4109,8 @@ CORE_STATIC_DEPENDENCY_VALUES: dict[str, Any] = {'class_map': {0: '一般', 1: '
                               'DEX',
                               'AGI',
                               'LUK',
-                              '未知7',
-                              '未知8',
+                              'MHP',
+                              'MSP',
                               'MDEF',
                               '防具等級',
                               'POW',
@@ -5944,10 +5976,8 @@ STAGE17_ELEMENT_NAMES = [
     "無屬性", "水屬性", "地屬性", "火屬性", "風屬性",
     "毒屬性", "聖屬性", "暗屬性", "念屬性", "不死屬性", "全屬性",
 ]
-# 這些效果名稱 map 必須與 Desktop 的 apply_all_damage_effects() 完全一致。
-# UI 的目標 map 範圍更廣（例如玩家種族 / 守護者階級），但 Desktop
-# 只會為下列名稱建立實際使用的傷害效果屬性。
-STAGE17_RACE_DAMAGE_NAMES = ["無形", "不死", "動物", "植物", "昆蟲", "魚貝", "惡魔", "人形", "天使", "龍族"]
+# 傷害查表與台版裝備 parser 使用相同的種族名稱。
+STAGE17_RACE_DAMAGE_NAMES = CORE_STATIC_DEPENDENCY_VALUES["race_map"]
 STAGE17_CLASS_DAMAGE_NAMES = ["一般", "首領"]
 STAGE17_CLASS_DEF_NAMES = ["一般", "首領", "玩家"]
 STAGE17_DEX_WEAPON_CLASSES = {11, 13, 14, 17, 18, 19, 20, 21}
@@ -6949,6 +6979,7 @@ _stage23_pick_delay_value = _stage24_pick_display_ms
 
 def _stage17_effect_multiplier(effect_dict, category, index):
     index = _stage17_int(index)
+    race_name = STAGE17_RACE_DAMAGE_NAMES.get(index)
     if category in {"D_size", "MD_size"}:
         if 0 <= index < len(STAGE17_SIZE_NAMES):
             prefix = "物理" if category == "D_size" else "魔法"
@@ -6966,7 +6997,6 @@ def _stage17_effect_multiplier(effect_dict, category, index):
         return 0
     if category in {"D_Race", "MD_Race"}:
         prefix = "物理" if category == "D_Race" else "魔法"
-        race_name = "全種族" if index == 9999 else (STAGE17_RACE_DAMAGE_NAMES[index] if 0 <= index < len(STAGE17_RACE_DAMAGE_NAMES) else None)
         return _stage17_sum_effect(effect_dict, f"對 {race_name} 型怪的{prefix}傷害", "%") if race_name else 0
     if category in {"D_class", "MD_class"}:
         prefix = "物理" if category == "D_class" else "魔法"
@@ -6975,7 +7005,6 @@ def _stage17_effect_multiplier(effect_dict, category, index):
         return 0
     if category in {"D_Race_def", "MD_Race_def"}:
         prefix = "物理" if category == "D_Race_def" else "魔法"
-        race_name = "全種族" if index == 9999 else (STAGE17_RACE_DAMAGE_NAMES[index] if 0 <= index < len(STAGE17_RACE_DAMAGE_NAMES) else None)
         return _stage17_sum_effect(effect_dict, f"無視 {race_name} 型怪的{prefix}防禦", "%") if race_name else 0
     if category in {"D_class_def", "MD_class_def"}:
         prefix = "物理" if category == "D_class_def" else "魔法"
@@ -6984,8 +7013,9 @@ def _stage17_effect_multiplier(effect_dict, category, index):
         return 0
     if category in {"D_Race_res", "MD_Race_res"}:
         prefix = "物理" if category == "D_Race_res" else "魔法"
-        race_name = "全種族" if index == 9999 else (STAGE17_RACE_DAMAGE_NAMES[index] if 0 <= index < len(STAGE17_RACE_DAMAGE_NAMES) else None)
         return _stage17_sum_effect(effect_dict, f"無視 {race_name} 型怪的{prefix}抗性", "%") if race_name else 0
+    if category == "D_Race_cri" and race_name:
+        return _stage17_sum_effect(effect_dict, f"對 {race_name} 型怪的CRI", "")
     return 0
 
 
@@ -7106,7 +7136,7 @@ def _stage17_build_variables(request, data, context, effect_dict, damage):
     get_values = getattr(request, "get_values", {}) or {}
     base_lv = _stage17_int(get_values.get(11, 0))
     job_lv = _stage17_int(get_values.get(12, 0))
-    job_id = get_values.get(19, 0)
+    job_id = _stage17_int(get_values.get(19, get_values.get("19", 0)))
     job_info = data.job_dict.get(job_id, data.job_dict.get(str(job_id), {})) if isinstance(data.job_dict, dict) else {}
     job_bonus = (job_info or {}).get("TJobMaxPoint", []) or []
     variables.update({"BaseLv": base_lv, "JobLv": job_lv, "BLV": base_lv, "JLV": job_lv})
@@ -7631,8 +7661,11 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
     stat_CRI = 1 + base_lv /100 + total_luk * 0.3
     # monster.luk 是原始 LUK；stage18 的 monster_LUK 欄位則是 LUK × 10，
     # 需在 Web 選取怪物時先 / 10，切勿在此重複放大或縮小。
+    race_cri = _stage17_effect_multiplier(effect_dict, "D_Race_cri", target_race)
+    if target_race != 9999:
+        race_cri += _stage17_effect_multiplier(effect_dict, "D_Race_cri", 9999)
     effective_cri = stage17_calculate_effective_cri(
-        stat_CRI, eq_CRI, weapon_class, _stage17_number(monster.get("luk", 0), 0)
+        stat_CRI, eq_CRI + race_cri, weapon_class, _stage17_number(monster.get("luk", 0), 0)
     )
 
 
@@ -7744,8 +7777,6 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
     ])
     if "total_SRL" in formula_tokens and variables["total_SRL"] == 0:
         warnings.append("此技能公式使用 total_SRL（左手精煉）；目前左手精煉值為 0。")
-    if attack_type == "shield":
-        warnings.append("shield 類型目前只回傳技能公式結果；Desktop 護盾專用顯示將在後續補齊。")
     formula_source = "special" if trigger_special and special_formula else "csv"
     formula = special_formula if trigger_special and special_formula else _stage17_text(row.get("Calculation"))
     if formula_override:
@@ -8372,8 +8403,8 @@ def build_damage_effect_profile(effect_dict):
         apply(prefix + "_Damage", elements, "對 {} 攻擊抗性", body=True)
 
     # === 種族加成 / 抗性 ===
-    races = ["無形", "不死", "動物", "植物", "昆蟲", "魚貝", "惡魔", "人形", "天使", "龍族", "全種族"]
-    race_indexes = list(range(10)) + [9999]
+    race_indexes = tuple(STAGE17_RACE_DAMAGE_NAMES)
+    races = tuple(STAGE17_RACE_DAMAGE_NAMES.values())
     for prefix in ("MD", "D"):
         kind = "魔法" if prefix == "MD" else "物理"
         apply(prefix + "_Race", races, f"對 {{}} 型怪的{kind}傷害", race_indexes)
@@ -10940,9 +10971,9 @@ STAGE21_9_FUNCTION_DEFS = {'EnableSkill': {'desc': '可使用技能', 'args': [{
  'subattrtolerace': {'desc': '減少屬性物理攻擊抗性',
                      'args': [{'name': '屬性', 'map': 'element_map'}, {'name': '數值%', 'type': 'value'}]},
  'AddCRIPercent_Race': {'desc': '增加對種族CRI',
-                        'args': [{'name': '種族', 'map': 'race_map'}, {'name': '數值%', 'type': 'value'}]},
+                        'args': [{'name': '種族', 'map': 'race_map'}, {'name': 'CRI × 10', 'type': 'value'}]},
  'SubCRIPercent_Race': {'desc': '減少對種族CRI',
-                        'args': [{'name': '種族', 'map': 'race_map'}, {'name': '數值%', 'type': 'value'}]},
+                        'args': [{'name': '種族', 'map': 'race_map'}, {'name': 'CRI × 10', 'type': 'value'}]},
  'AddMeleeAttackReflect': {'desc': '增加近距離物理反射', 'args': [{'name': '數值%', 'type': 'value'}]},
  'SubMeleeAttackReflect': {'desc': '減少近距離物理反射', 'args': [{'name': '數值%', 'type': 'value'}]},
  'AddReflectMagic': {'desc': '增加魔法反射', 'args': [{'name': '數值%', 'type': 'value'}]},
@@ -11761,13 +11792,14 @@ def _character_build_find_skill_id(skill_name, skill_map):
     return numeric if numeric in (skill_map or {}) else None
 
 
-def _character_build_damage_payload(values, data, runtime_overrides, status):
+def _character_build_damage_payload(values, data, runtime_overrides, status, *, data_dir="data"):
     runtime_overrides = dict(runtime_overrides or {})
     skill_id = runtime_overrides.get("skill_id")
     if skill_id is None:
         skill_id = _character_build_find_skill_id(values.get("skill_name"), data.skill_map)
     if skill_id is None:
         return None
+    skill_row = stage17_get_skill_row(data_dir, skill_id) or {}
 
     monster = {
         "size": _character_build_int(values.get("size", 1), 1),
@@ -11781,8 +11813,11 @@ def _character_build_damage_payload(values, data, runtime_overrides, status):
         "mdef": _character_build_int(values.get("mdef", 0), 0),
         "mdefc": _character_build_int(values.get("mdefc", 0), 0),
         "mres": _character_build_int(values.get("mres", 0), 0),
+        "luk": max(0, _character_build_number(
+            runtime_overrides.get("monster_luk", values.get("monster_luk", 0)), 0)),
         "damage_multiplier_percent": _character_build_number(
-            runtime_overrides.get("damage_multiplier_percent", 100), 100
+            runtime_overrides.get("damage_multiplier_percent",
+                                  values.get("damage_multiplier_percent", values.get("damage_reduction", 100))), 100
         ),
         "betelgeuse_reduction_percent": _character_build_int(
             runtime_overrides.get("betelgeuse_reduction_percent", 0), 0
@@ -11791,6 +11826,8 @@ def _character_build_damage_payload(values, data, runtime_overrides, status):
     hpsp = (status or {}).get("hpsp", {}) if isinstance(status, dict) else {}
     payload = {
         "skill_id": _character_build_int(skill_id, 0),
+        "skill_level": _stage17_int(skill_row.get("Slv"), 1),
+        "skill_weights": dict(runtime_overrides.get("skill_weights") or {}),
         "monster": monster,
         "mhp": _character_build_int(runtime_overrides.get("mhp", hpsp.get("mhp", values.get("MHP", 0))), 0),
         "msp": _character_build_int(runtime_overrides.get("msp", hpsp.get("msp", values.get("MSP", 0))), 0),
@@ -11833,7 +11870,13 @@ def calculate_character_build(
         refine_parts=refine_parts,
         grade_index_maps=grade_index_maps,
     )
-    context = CalculationContext()
+    request.ignore_slot_restrictions = bool((runtime_overrides or {}).get("ignore_slot_restrictions", False))
+    context = CalculationContext(variables={
+        "target_element": _character_build_int(values.get("element", 0)),
+        "target_race": _character_build_int(values.get("race", 0)),
+        "target_size": _character_build_int(values.get("size", 1), 1),
+        "target_class": _character_build_int(values.get("class", 0)),
+    })
     dependencies = fork_core_dependencies(runtime.core.dependencies)
     effect_result = calculate_equipment_effects(
         request,
@@ -11863,7 +11906,7 @@ def calculate_character_build(
     except Exception as exc:
         warnings.append(f"角色狀態計算略過：{exc}")
 
-    damage_payload = _character_build_damage_payload(values, runtime.data, runtime_overrides, status)
+    damage_payload = _character_build_damage_payload(values, runtime.data, runtime_overrides, status, data_dir=runtime.data_dir)
     damage_result = None
     if damage_payload is None:
         warnings.append("CharacterBuild 找不到可計算的技能；傷害結果略過。")

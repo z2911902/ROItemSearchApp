@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.9-261205"
+Version = "v0.10.10-261206"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -4513,7 +4513,7 @@ class_map = {
 
 stat_name_sets  = {#裝備基礎編碼
     "armor": [
-        "DEF", "STR", "INT", "VIT", "DEX", "AGI", "LUK", "未知7", "未知8",
+        "DEF", "STR", "INT", "VIT", "DEX", "AGI", "LUK", "MHP", "MSP",
         "MDEF", "防具等級", "POW", "SPL", "STA", "WIS", "CON", "CRT"
     ],
     "Mweapon": [
@@ -8957,7 +8957,6 @@ class ItemSearchApp(QWidget):
         globals()["Damage_HIT"] = sum(val for val, _ in effect_dict.get((f"物理命中傷害", "%"), []))
         globals()["BowAtk"] = sum(val for val, _ in effect_dict.get((f"弓攻擊力", "%"), []))
         globals()["CRATE"] = sum(val for val, _ in effect_dict.get((f"C.RATE", ""), []))   
-        globals()["eq_CRI"] = sum(val for val, _ in effect_dict.get((f"CRI", ""), []))
         Ignore_size = sum(val for val, _ in effect_dict.get((f"武器體型修正", "%"), []))   
         if any("武器浸透勁效果" in key for (key, unit) in effect_dict.keys()):
             print("有武器浸透勁效果")
@@ -9120,9 +9119,6 @@ class ItemSearchApp(QWidget):
         AKTC = ATK_Mweapon + ATK_armor + atk_refine_total + WPINVESTIGATEATK
         #C.RATE
         total_CRATE = CRATE + int(total_CRT/3)
-        # CRI計算爆擊率
-        stat_CRI = 1 + base_lv /100 + total_LUK * 0.3
-
 
         if weapon_class in (11,13,14,17,18,19,20,21):#DEX系
             #武器基礎ATK(dex)
@@ -9704,10 +9700,11 @@ class ItemSearchApp(QWidget):
                 result.append(f"{pad_label('物理屬性敵人:')}{round(get_effect_multiplier('D_element', target_element) + get_effect_multiplier('D_element', 10))}%")
                 result.append(f"{pad_label('物理命中:')}{round(Damage_HIT)}%")
                 result.append(f"{pad_label('爆傷:')}{round(Damage_CRI)}%")
-                if weapon_class == 16:#CRI 拳刃兩倍判斷
-                    result.append(f"{pad_label('CRI:')}{round((stat_CRI + eq_CRI) * 2 - (self.monster_LUK * 0.2))}")
-                else:
-                    result.append(f"{pad_label('CRI:')}{round(stat_CRI + eq_CRI - (self.monster_LUK * 0.2))}")
+                effective_cri = next(
+                    (row["value"] for row in core_payload["breakdown"]["rows"] if row.get("key") == "cri"),
+                    0,
+                )
+                result.append(f"{pad_label('CRI:')}{effective_cri}")
 
                 if skill_Rangedamage == 1:#遠傷判斷
                     if weapon_class == 11:
@@ -12440,6 +12437,8 @@ class ItemSearchApp(QWidget):
             globals()[f"base_{stat}"] = context.get(f"base_{stat}", 0)
             globals()[f"job_{stat}"] = context.get(f"job_{stat}", 0)
             globals()[f"base_equip_{stat}"] = context.get(f"base_equip_{stat}", 0)
+            globals()[f"equip_{stat}"] = context.get(f"equip_{stat}", 0)
+            globals()[f"total_{stat}"] = context.get(f"total_{stat}", 0)
         globals()["skill_focus_AGI"] = context.get("skill_focus_AGI", 0)
         globals()["skill_focus_DEX"] = context.get("skill_focus_DEX", 0)
         globals()["job_idcore"] = context.get("job_idcore", "")
