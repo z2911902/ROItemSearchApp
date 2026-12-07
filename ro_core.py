@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.2"
+RO_CORE_VERSION = "v0.22.3"
 
 from dataclasses import dataclass, field
 import ast
@@ -9056,13 +9056,14 @@ def clear_last_damage_debug_raw():
 
 def stage19_parse_skill_treeview_text(lua_text):
     import re
+    from skill_client_data import normalize_skill_code
     result = {}
     pattern = re.compile(r"\[JOBID\.JT_([A-Z0-9_]+)\]\s*=\s*\{(.*?)\}", re.S)
     for jt_name, body in pattern.findall(str(lua_text or "")):
         job_key = "_".join(part.capitalize() for part in jt_name.lower().split("_"))
         pairs = re.findall(r"\[(\d+)\]\s*=\s*SKID\.([A-Z0-9_]+)", body)
         if pairs:
-            result[job_key] = {code: int(index) for index, code in pairs}
+            result[job_key] = {normalize_skill_code(code): int(index) for index, code in pairs}
     return result
 
 

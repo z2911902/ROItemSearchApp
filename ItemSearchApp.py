@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.12-261207"
+Version = "v0.10.13-261208"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -5495,13 +5495,14 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
         ("stateiconinfo.lua", "data/stateiconinfo.lua"),
         ("EFSTIDs.lua", "data/EFSTIDs.lua"),
         ("lapineupgradebox.lub", "data/lapineupgradebox.lub"),
+        ("skilltreeview.lub", "data/skilltreeview.lub"),
+        ("SkillInfoList.lub", "data/SkillInfoList.lub"),
+        ("SkillDescript.lub", "data/SkillDescript.lub"),
     ]
     items.extend((filename, f"data/{filename}") for filename in (*NAVIGATION_FILES, *RUNE_FILES))
     items.extend([
         ("USER_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
         ("USER_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
-        ("skill_tree.yml", "data/skill_tree.yml"),
-        ("skilltreeview.lub", "data/skilltreeview.lub"),
         ("skillneme.csv", "data/skillneme.csv"),
         ("skillbuff.lua", "data/skillbuff.lua"),
         ("all_skill_entries.py", "data/all_skill_entries.py"),
@@ -5520,6 +5521,9 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
 # 本機來源模式的 DesktopDataLoader.fill_local_files() 能從 TWRO／GRF 重建的檔案。
 # 其餘檔案仍顯示於刪除資料清單，但不應由本機模式預設勾選。
 LOCAL_REBUILDABLE_DATA_FILES = frozenset({
+    "skilltreeview.lub",
+    "SkillInfoList.lub",
+    "SkillDescript.lub",
     "iteminfo_new.lua",
     "EquipmentProperties.lua",
     "EnchantList.lua",
@@ -8565,7 +8569,7 @@ class ItemSearchApp(QWidget):
     def open_skill_tree(self):
 
         skill_tree.job_dict = job_dict
-        skill_tree.load_skill_tree("data/skill_tree.yml")
+        skill_tree.load_skill_tree("data/SkillInfoList.lub")
         skill_tree.load_skill_treeview("data/skilltreeview.lub")
 
         self.skill_tree_window = skill_tree.SkillTreeWindow()

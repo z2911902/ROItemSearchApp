@@ -1,7 +1,9 @@
 import sys
 import re
 import pandas as pd
-import yaml
+import html
+from pathlib import Path
+from skill_client_data import load_client_skill_sources, parse_skill_descriptions
 from collections import defaultdict
 # === STAGE 19 DESKTOP SHARED SKILL TREE CORE ===
 from ro_core import (
@@ -10,12 +12,13 @@ from ro_core import (
     stage19_compute_skill_depths as _core_stage19_compute_skill_depths,
     stage19_get_job_chain as _core_stage19_get_job_chain,
     stage19_split_job_chain_to_groups as _core_stage19_split_job_chain_to_groups,
+    stage19_parse_skill_treeview_text,
 )
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QComboBox, QLabel,
     QScrollArea, QGridLayout, QPushButton, QHBoxLayout, QMessageBox, QFrame,
-    QToolTip, QSpacerItem, QSizePolicy,
+    QToolTip, QSpacerItem, QSizePolicy, QCheckBox,
 )
 from PySide6.QtCore import Qt, QPoint, QEvent
 
@@ -23,7 +26,7 @@ from PySide6.QtCore import Qt, QPoint, QEvent
 # 設定路徑
 # =========================================================
 SKILL_CSV_PATH = r"data\skillneme.csv"
-SKILL_TREE_YML_PATH = r"data\skill_tree.yml"
+SKILL_INFO_PATH = r"data\SkillInfoList.lub"
 
 TREEVIEW_LUB_PATH = r"data\skilltreeview.lub"
 
@@ -44,19 +47,7 @@ def load_skill_treeview(filepath: str = TREEVIEW_LUB_PATH):
     with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
         lua = f.read()
 
-    pattern = re.compile(
-        r"\[JOBID\.JT_([A-Z0-9_]+)\]\s*=\s*\{(.*?)\}",
-        re.S
-    )
-    matches = pattern.findall(lua)
-
-    for jt_name, body in matches:
-        job_key = _jt_to_id_jobneme(jt_name)  # 例如 DRAGON_KNIGHT -> Dragon_Knight
-        pairs = re.findall(r"\[(\d+)\]\s*=\s*SKID\.([A-Z0-9_]+)", body)
-        if not pairs:
-            continue
-        pos_map = {code: int(idx) for idx, code in pairs}
-        treeview_positions[job_key] = pos_map
+    treeview_positions = stage19_parse_skill_treeview_text(lua)
 
     print(f"skilltreeview.lub 解析完成，職業數：{len(treeview_positions)}")
 
@@ -129,29 +120,20 @@ def load_skill_map(filepath=SKILL_CSV_PATH):
 
 
 # =========================================================
-# skill_tree.yml：Body: [ { Job, Inherit, Tree: [...] }, ... ]
+# Client tables converted to the existing in-memory tree structure.
 # =========================================================
 job_skill_tree_raw = {}
 
-def load_skill_tree(filepath=SKILL_TREE_YML_PATH):
-    global job_skill_tree_raw
+skill_descriptions = {}
 
-    with open(filepath, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
 
-    body = data.get("Body", data)
-    job_skill_tree_raw = {}
-    for entry in body:
-        job_name = entry.get("Job")
-        if not job_name:
-            continue
-        inherit = entry.get("Inherit") or {}
-        tree    = entry.get("Tree") or []
-        job_skill_tree_raw[job_name] = {
-            "inherit": inherit,
-            "tree": tree,
-        }
-    print("讀入 skill_tree.yml，職業數：", len(job_skill_tree_raw))
+def load_skill_tree(filepath=SKILL_INFO_PATH):
+    global job_skill_tree_raw, treeview_positions, skill_descriptions
+    folder = Path(filepath).parent
+    job_skill_tree_raw, treeview_positions = load_client_skill_sources(
+        folder, job_dict, stage19_parse_skill_treeview_text)
+    skill_descriptions = parse_skill_descriptions(
+        (folder / "SkillDescript.lub").read_text(encoding="utf-8-sig"))
 
 def get_job_chain(job_key: str) -> list[str]:
     return _core_stage19_get_job_chain(job_key, job_dict)
@@ -217,7 +199,7 @@ class SkillNodeWidget(QFrame):
 
         self.lbl_req = QLabel()
         self.lbl_req.setStyleSheet(
-            "color: palette(bright-text); font-weight: bold; font-size: 12px; padding-right: 2px;"
+            "color: #ff3333; font-weight: bold; font-size: 12px; padding-right: 2px;"
         )
         self.lbl_req.setAlignment(Qt.AlignRight)
         self.lbl_req.setVisible(False)
@@ -312,6 +294,7 @@ class SkillTreeGrid(QWidget):
         self.code2widget = {}
 
     def clear(self):
+        self.code2widget = {}
         while self.grid.count():
             item = self.grid.takeAt(0)
             w = item.widget()
@@ -422,6 +405,7 @@ class SkillTreeGrid(QWidget):
                     dec_cb=dec_cb,
                 )
                 self.grid.addWidget(node, row, col)
+                self.code2widget[code] = node
                 placed.add(code)
 
 
@@ -481,6 +465,10 @@ class SkillTreeWindow(QMainWindow):
         top_row.addWidget(self.job_combo, 1)
         self.job_combo.setEnabled(False)
         self.job_combo.setStyleSheet("color: palette(text);")
+        self.show_descriptions = QCheckBox("顯示說明")
+        self.show_descriptions.setChecked(True)
+        self.show_descriptions.toggled.connect(self.update_skill_tooltips)
+        top_row.addWidget(self.show_descriptions)
 
         # 滾動區包 SkillTreeGrid
         self.scroll = QScrollArea()
@@ -494,6 +482,16 @@ class SkillTreeWindow(QMainWindow):
         main_layout.addWidget(self.lbl_points)
         self.update_points_label()
 
+
+    def update_skill_tooltips(self, *_args):
+        QToolTip.hideText()
+        enabled = self.show_descriptions.isChecked()
+        for code, widget in self.tree_widget.code2widget.items():
+            description = skill_descriptions.get(code, "") if enabled else ""
+            tooltip = ('<div style="white-space:pre-wrap;max-width:480px">'
+                       + html.escape(description) + '</div>') if description else ""
+            widget.setToolTip(tooltip)
+            widget.setToolTipDuration(30000)
 
     def attach_main_window(self, main_window):
         """註冊主視窗事件以便監聽焦點"""
@@ -569,13 +567,18 @@ class SkillTreeWindow(QMainWindow):
             total_max += mx
 
         # 預設最多只顯示到4區，多的你可自行增刪
+        def format_remaining(value):
+            if value < 0:
+                return f'<b style="color: #ff3333;">{value}</b>'
+            return f"<b>{value}</b>"
+
         txts = []
         for i, left in enumerate(lefts):
             if i < len(names):
-                txts.append(f"{names[i]}剩餘: <b>{left}</b> / {self.region_points_max[i]}")
+                txts.append(f"{names[i]}剩餘: {format_remaining(left)} / {self.region_points_max[i]}")
             else:
-                txts.append(f"{i+1}區剩餘: <b>{left}</b> / {self.region_points_max[i]}")
-        txts.append(f"總剩餘: <b>{total_left}</b> / {total_max}")
+                txts.append(f"{i+1}區剩餘: {format_remaining(left)} / {self.region_points_max[i]}")
+        txts.append(f"總剩餘: {format_remaining(total_left)} / {total_max}")
 
         self.lbl_points.setText("　｜　".join(txts))
 
@@ -615,6 +618,7 @@ class SkillTreeWindow(QMainWindow):
             inc_cb=self.increase_skill,
             dec_cb=self.decrease_skill,
         )
+        self.update_skill_tooltips()
         self.update_points_label()
 
     def closeEvent(self, event):
@@ -1070,8 +1074,11 @@ class SkillTreeWindow(QMainWindow):
 # main
 # =========================================================
 def main():
+    global job_dict
+    from data.job_dict import job_dict
+    load_skill_map()
     #load_skill_map()       # 讀 skillneme.csv
-    load_skill_tree()      # 讀 skill_tree.yml
+    load_skill_tree()      # 讀客戶端技能資料
     load_skill_treeview()  # ★ 新增：讀 skilltreeview.lub
 
     app = QApplication(sys.argv)

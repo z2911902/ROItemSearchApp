@@ -32,7 +32,7 @@ DATA_FILES = (
     "iteminfo_new.lua", "USER_iteminfo_new.lua",
     "EquipmentProperties.lua", "USER_EquipmentProperties.lua",
     "EnchantList.lua", "ItemDBNameTbl.lua", "ItemReformSystem.lua",
-    "skill_tree.yml", "skilltreeview.lub", "skillneme.csv",
+    "skilltreeview.lub", "SkillInfoList.lub", "SkillDescript.lub", "skillneme.csv",
     "skillbuff.lua", "skilldelaylist.lua", "all_skill_entries.py", "job_dict.py",
     "EnchantName.lua", "EFSTIDs.lua", "stateiconinfo.lua",
     "lapine_random_options.json", "lapineupgradebox.lub",
@@ -253,6 +253,14 @@ class DesktopDataLoader:
         head = text[:4096].lower()
         if not text.strip() or "<html" in head or "<!doctype html" in head:
             raise ValueError("下載內容為空白或 HTML 錯誤頁")
+        if filename in ("SkillInfoList.lub", "SkillDescript.lub"):
+            from skill_client_data import parse_skill_info, parse_skill_descriptions
+            parser = parse_skill_info if filename == "SkillInfoList.lub" else parse_skill_descriptions
+            parser(text)
+        if filename == "skilltreeview.lub":
+            from ro_core import stage19_parse_skill_treeview_text
+            if not stage19_parse_skill_treeview_text(text):
+                raise ValueError("skilltreeview.lub 沒有有效的職業技能排列資料")
         suffix = Path(filename).suffix.lower()
         if suffix == ".py":
             compile(text, filename, "exec")
@@ -470,6 +478,9 @@ class DesktopDataLoader:
     def fill_local_files(self, missing):
         game_dir = Path(r"C:\Program Files (x86)\Gravity\RagnarokOnline")
         grf_files = {
+            "skilltreeview.lub": r"data\luafiles514\lua files\skillinfoz\skilltreeview.lub",
+            "SkillInfoList.lub": r"data\LuaFiles514\Lua Files\skillInfoz\SkillInfoList.lub",
+            "SkillDescript.lub": r"data\LuaFiles514\Lua Files\skillInfoz\SkillDescript.lub",
             "EquipmentProperties.lua": r"data\LuaFiles514\Lua Files\EquipmentProperties\EquipmentProperties.lub",
             "EnchantList.lua": r"data\LuaFiles514\Lua Files\Enchant\EnchantList.lub",
             "ItemReformSystem.lua": r"data\LuaFiles514\Lua Files\ItemReform\ItemReformSystem.lub",
@@ -528,6 +539,8 @@ class DesktopDataLoader:
                     with output.open("rb") as stream:
                         if stream.read(4) == b"\x1bLua":
                             raise RuntimeError("產出仍為 Lua 編譯檔，尚未成功解編譯成文字")
+                    if filename in ("SkillInfoList.lub", "SkillDescript.lub", "skilltreeview.lub"):
+                        self.validate_download(output, filename)
                     if filename == "EquipmentProperties.lua":
                         self.clean_equipment_lua(output)
                     self.check_cancelled()
