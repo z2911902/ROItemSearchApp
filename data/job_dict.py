@@ -7,6 +7,13 @@
 
 
 #職業名稱跟JOB補正#ROCalculator
+# 德魯伊系預建資料（2026-12-07）：Druid 4351 → Karnos 4353 → Alitea 4355。
+# 來源：https://github.com/rathena/rathena/pull/9765
+# datawulf/rathena druid 分支 db/re/job_stats.yml 的 Alitea Job 60 補正加總，
+# 順序為 STR/AGI/VIT/INT/DEX/LUK/POW/STA/WIS/SPL/CON/CRT；台版實裝後需核對。
+# db/re/job_exp.yml 的三階 Job 上限為 70/70/60，因此技能點數為 69/69/59。
+# 技能與說明沿用台版客戶端載入流程；尚未收錄時技能樹為空。
+# ASPD 尚無可靠數值，暫不建立 WPASPDdata；HP/SP 沿用下方既有部分資料，缺值可手動輸入。
 job_dict = {
     0: {"GetPureJob": [0],"id": "","id_jobneme": "","id_jobneme_OL": "","selectskill": "", "name": "", "TJobMaxPoint": [0,0,0,0,0,0,0,0,0,0,0,0],"point":"0"},
     4252: {"GetPureJob": [1,7,4002,4008,4054,4060,4252],"id": "RK","id_jobneme": "Dragon_Knight","id_jobneme_OL": "Swordman/Knight/Knight_H/Rune_Knight","selectskill": "RK/DK", "name": "盧恩龍爵", "TJobMaxPoint": [6,8,7,8,8,6,10,7,3,5,7,8],"point":"49/49/20/69/59","HP_SP_widget": True,"MHP_MSP":True},
@@ -28,6 +35,7 @@ job_dict = {
     4304: {"GetPureJob": [25,4211,4304],"id": "OB","id_jobneme": "Shinkiro","id_jobneme_OL": "Ninja/Kagerou","selectskill": "NJ/KO/SS", "name": "流浪忍者", "TJobMaxPoint": [10,8,6,6,10,3,10,10,5,1,6,8],"point":"69/69/59","MHP_MSP":True},
     4305: {"GetPureJob": [25,4212,4305],"id": "KO","id_jobneme": "Shiranui","id_jobneme_OL": "Ninja/Oboro","selectskill": "NJ/KO/SS", "name": "疾風忍者", "TJobMaxPoint": [6,8,6,10,10,3,5,8,10,4,6,7],"point":"69/69/59","MHP_MSP":True},
     4303: {"GetPureJob": [4046,4049,4240,4303],"id": "SL","id_jobneme": "Soul_Ascetic","id_jobneme_OL": "Taekwon/Linker/Soul_Reaper","selectskill": "SP/SOA", "name": "契靈士", "TJobMaxPoint": [3,7,7,11,13,2,0,8,8,13,8,3],"point":"49/49/69/59","MHP_MSP":True},
+    4355: {"GetPureJob": [4351,4353,4355],"id": "DR","id_jobneme": "Alitea","id_jobneme_OL": "Druid/Karnos","selectskill": "DR/KR/AT", "name": "德魯伊", "TJobMaxPoint": [12,10,6,3,9,3,12,10,3,0,8,7],"point":"69/69/59","MHP_MSP":True},
     4302: {"GetPureJob": [4046,4047,4239,4302],"id": "SE","id_jobneme": "Sky_Emperor","id_jobneme_OL": "Taekwon/Star/Star_Emperor","selectskill": "TK/SJ/SKE", "name": "天帝", "TJobMaxPoint": [12,10,6,3,9,3,12,10,3,0,7,7],"point":"49/49/69/59","MHP_MSP":True},
 }
 # 4轉上位職業HP/SP數值表 #巴哈 [~小月鈴~]文章 "二次上位擴充職基本HP/SP資料" & "4轉職基本HP/SP資料"
