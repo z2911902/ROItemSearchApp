@@ -240,3 +240,20 @@ __marimo__/
 !/tools/*.spec
 !/tools/nas_parallel/*.bat
 /tools
+
+# Chat credentials and replicated runtime data are never deployment assets.
+/runtime/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+/backend/chat.env
+/rabbitmq.env
+/nas.env
+/chat-runtime/
+/rabbitmq-data/
+
+# Publish the new chat setup guide without changing other local docs policy.
+!/docs/
+/docs/*
+!/docs/anonymous-chat.md
+/docs
