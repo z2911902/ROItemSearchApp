@@ -173,6 +173,7 @@
   "message.updater_not_found": "找不到更新程式：{updater}",
   "message.updater_start_failed": "啟動更新程式失敗：\n{error}",
   "checkbox.merge_job_equipment_bonus": "合併職業跟裝備加成點數",
+  "checkbox.include_job_stat_bonus": "套用職業加成素質",
   "label.remaining_stat_points": "剩餘素質 {remain_pts}｜特性 {tstat_remain}",
   "tab.character_stats": "角色能力值",
   "button.quick_part_nav": "快速定位部位 ▾",

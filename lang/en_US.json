@@ -172,6 +172,7 @@
   "message.updater_not_found": "Updater not found: {updater}",
   "message.updater_start_failed": "Failed to start updater:\n{error}",
   "checkbox.merge_job_equipment_bonus": "Merge class and equipment bonus points",
+  "checkbox.include_job_stat_bonus": "Apply job stat bonuses",
   "label.remaining_stat_points": "Remaining Stats {remain_pts} | Traits {tstat_remain}",
   "tab.character_stats": "Character Stats",
   "button.quick_part_nav": "Quick Part Navigation ▾",
