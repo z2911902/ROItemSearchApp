@@ -1,5 +1,5 @@
 """Desktop read-only Rune material lookup, backed by original client tables."""
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QLabel, QLineEdit, QListWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QHBoxLayout)
@@ -99,17 +99,27 @@ class RuneMaterialDialog(QDialog):
         self.details.setColumnWidth(1, max(330, self.details.columnWidth(1)))
 
     def _mark_category(self, row, column):
-        """Highlight only the clicked merged category cell."""
+        """Highlight the clicked material row with readable foreground text."""
+        highlight = QColor("#c9b3ff")
+        foreground = QColor("#181323")
         category_row = row
         for candidate in range(row, -1, -1):
             if self.details.item(candidate, 0) is not None:
                 category_row = candidate
                 break
-        span = self.details.rowSpan(category_row, 0)
-        for current in range(self.details.rowCount()):
-            item = self.details.item(current, 0)
-            if item is not None:
-                item.setBackground(QColor("#2b2834"))
-        item = self.details.item(category_row, 0)
-        if item is not None:
-            item.setBackground(QColor("#c9b3ff"))
+        for current_row in range(self.details.rowCount()):
+            for current_column in range(self.details.columnCount()):
+                item = self.details.item(current_row, current_column)
+                if item is None:
+                    continue
+                if current_row == row:
+                    item.setBackground(highlight)
+                    item.setForeground(foreground)
+                elif current_column == 0 and current_row == category_row:
+                    # The category cell may span several rows; keep it linked
+                    # to the material row that was clicked.
+                    item.setBackground(highlight)
+                    item.setForeground(foreground)
+                else:
+                    item.setBackground(QBrush())
+                    item.setForeground(QBrush())
