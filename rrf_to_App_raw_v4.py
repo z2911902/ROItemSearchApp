@@ -16,6 +16,7 @@ from ro_core import (
     stage19_build_rrf_import_text as _core_stage19_build_rrf_import_text,
     stage19_build_rrf_desktop_json_from_dump_text as _core_stage19_build_rrf_desktop_json_from_dump_text,
     stage19_rrf_parse_pet_and_ammo_from_text,
+    stage19_rrf_apply_missing_hpsp,
 )
 
 
@@ -1378,6 +1379,9 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
     extract_equip_chunk(None, json_data, get_itemname, 'EquippedShadowItems', Shadow_GROUP_NAME_MAP, content=replay_text)
     pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, iteminfo_dict, "data")
     json_data.update(pet_and_ammo["fields"])
+    core_runtime = parent.build_character_core_runtime() if parent is not None and hasattr(parent, "build_character_core_runtime") else None
+    pet_and_ammo["warnings"].extend(stage19_rrf_apply_missing_hpsp(
+        json_data, replay_text, "data", main_job_id, runtime=core_runtime))
     for warning in pet_and_ammo["warnings"]:
         print(f"[rrf to app] ⚠️ {warning}")
     if pet_and_ammo["warnings"]:

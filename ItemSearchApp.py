@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.11-261206"
+Version = "v0.10.12-261207"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -258,7 +258,7 @@ import reform_viewer #載入改造工具
 from monster_lookup_dialog import MonsterLookupDialog#查詢怪物
 #from ro_damage_visualizer import DamageVisualizer  # 中間分頁：本機 GRF 木樁 + RO 傷害數字 (試做品)
 from desktop_startup import (
-    DATA_FILES, KRO_FILES, DOWNLOAD_SOURCES, NAVIGATION_FILES, DesktopDataLoader, DownloadSourceSelection,
+    DATA_FILES, KRO_FILES, DOWNLOAD_SOURCES, NAVIGATION_FILES, RUNE_FILES, DesktopDataLoader, DownloadSourceSelection,
     StartupCancelled, build_item_search_index,
     read_registry_sources, read_skill_table,
 )
@@ -5496,7 +5496,7 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
         ("EFSTIDs.lua", "data/EFSTIDs.lua"),
         ("lapineupgradebox.lub", "data/lapineupgradebox.lub"),
     ]
-    items.extend((filename, f"data/{filename}") for filename in NAVIGATION_FILES)
+    items.extend((filename, f"data/{filename}") for filename in (*NAVIGATION_FILES, *RUNE_FILES))
     items.extend([
         ("USER_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
         ("USER_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
@@ -5529,6 +5529,7 @@ LOCAL_REBUILDABLE_DATA_FILES = frozenset({
     "EFSTIDs.lua",
     "lapineupgradebox.lub",
     *NAVIGATION_FILES,
+    *RUNE_FILES,
 })
 
 
@@ -8434,6 +8435,15 @@ class ItemSearchApp(QWidget):
         self.lapine_upgrade_window.resize(1480, 700)
         self.lapine_upgrade_window.show()
 
+    def open_rune_material_tool(self):
+        from rune_material_dialog import RuneMaterialDialog
+        try:
+            self.rune_material_window = RuneMaterialDialog(
+                os.path.join(get_app_base_dir(), "data"), self.parsed_items, self)
+            self.rune_material_window.show()
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.warning(self, "符文材料資料尚未就緒", str(exc))
+
     def open_reform_tool(self):#改造工具
         # 載入所需資料
         item_data = self.parsed_items
@@ -10582,6 +10592,7 @@ class ItemSearchApp(QWidget):
             "attack_element": 0,
             "hp_percent": 100, "sp_percent": 100,
             "use_logout_hpsp": False,
+            "hpsp_input_widget": False,
             "include_job_bonus": True,
             "damage_multiplier_percent": 100,
             "betelgeuse_def": 0, "betelgeuse_soul": 0,
@@ -13122,6 +13133,32 @@ class ItemSearchApp(QWidget):
 
         
 
+    def _sync_rune_grade_limit(self):
+        ui = getattr(self, "refine_inputs_ui", {}).get("符文石碑", {})
+        equip, combo = ui.get("equip"), ui.get("grade")
+        if equip is None or combo is None:
+            return
+        name = equip.text().strip()
+        item = next((entry for entry in getattr(self, "parsed_items", {}).values()
+                     if entry.get("is_rune_monument") and name in (entry.get("name"), entry.get("base_name"))), {})
+        maximum = max(0, min(6, int(item.get("rune_max_groups", 6))))
+        current = int(combo.currentText()) if combo.currentText().isdigit() else 0
+        selected = min(current, maximum)
+        options = [str(number) for number in range(maximum + 1)]
+        blocked = combo.blockSignals(True)
+        try:
+            if [combo.itemText(index) for index in range(combo.count())] != options:
+                combo.clear()
+                combo.addItems(options)
+            combo.setCurrentIndex(selected)
+        finally:
+            combo.blockSignals(blocked)
+        field = getattr(self, "input_fields", {}).get("石碑開啟格數")
+        if field is not None:
+            blocked = field.blockSignals(True)
+            field.setText(str(selected))
+            field.blockSignals(blocked)
+
     def trigger_total_effect_update(self, *_):
         """使用者有修改時，只排程重算，不立刻阻塞 UI。"""
 
@@ -13148,6 +13185,7 @@ class ItemSearchApp(QWidget):
         if getattr(self, "_calc_running", False):
             return
 
+        self._sync_rune_grade_limit()
         self._calc_running = True
         try:
             globals()["target_element"] = self.element_box.currentData()
@@ -14048,6 +14086,8 @@ class ItemSearchApp(QWidget):
             self.sp_slider.setValue(max(0, min(100, int(state.get("sp_percent")))))
         if getattr(self, "use_logout_hpsp_checkbox", None) is not None and "use_logout_hpsp" in state:
             self.use_logout_hpsp_checkbox.setChecked(bool(state.get("use_logout_hpsp")))
+        if getattr(self, "hpsp_checkbox", None) is not None:
+            self.hpsp_checkbox.setChecked(bool(state.get("hpsp_input_widget", False)))
         if getattr(self, "include_job_bonus_checkbox", None) is not None and "include_job_bonus" in state:
             previous = self.include_job_bonus_checkbox.blockSignals(True)
             try:
@@ -14147,6 +14187,7 @@ class ItemSearchApp(QWidget):
             "hp_percent": hp_percent,
             "sp_percent": sp_percent,
             "use_logout_hpsp": bool(getattr(self, "use_logout_hpsp_checkbox", None) is not None and self.use_logout_hpsp_checkbox.isChecked()),
+            "hpsp_input_widget": bool(getattr(self, "hpsp_checkbox", None) is not None and self.hpsp_checkbox.isChecked()),
             "include_job_bonus": self._include_job_stat_bonus(),
             "damage_multiplier_percent": damage_multiplier,
             "betelgeuse_def": betelgeuse_def,
@@ -14825,8 +14866,8 @@ class ItemSearchApp(QWidget):
                     job_id = self.input_fields["JOB"].currentData()
 
                     job_info = job_dict.get(job_id, {})
-                    widget = job_info.get("HP_SP_widget", False)
-                    MHP_MSP = job_info.get("MHP_MSP", False)
+                    widget = self.hpsp_checkbox.isChecked()
+                    MHP_MSP = widget or job_info.get("MHP_MSP", False)
 
                     for w in self.hp_sp_widgets:
                         w.setVisible(widget)
@@ -15005,6 +15046,9 @@ class ItemSearchApp(QWidget):
                 self.skill_btn.setFixedWidth(60)  # 控制按鈕大小
                 self.skill_btn.clicked.connect(self.open_skill_tree)  # 呼叫你現有的技能樹視窗
                 row_layout.addWidget(self.skill_btn)
+                self.hpsp_checkbox = QCheckBox("HPSP")
+                self.hpsp_checkbox.setToolTip("勾選後顯示 MHP／MSP 手動輸入與 HP／SP 滑桿。")
+                row_layout.addWidget(self.hpsp_checkbox)
             else:
                 field = SelectAllOnFocusLineEdit()
                 if label in default_values:
@@ -15094,6 +15138,7 @@ class ItemSearchApp(QWidget):
 
 
         tab_widget.addTab(char_scroll, tr("tab.character_stats"))
+        self.hpsp_checkbox.toggled.connect(update_hp_sp_slider_visibility)
         update_hp_sp_slider_visibility()
         
         def make_focus_func_focus(part_label, input_field, label_name):
@@ -15346,6 +15391,7 @@ class ItemSearchApp(QWidget):
                         stone_refine_field.blockSignals(False)
                     self.trigger_total_effect_update()
 
+                equip_input.textChanged.connect(lambda *_: QTimer.singleShot(0, self._sync_rune_grade_limit))
                 grade_combo.currentIndexChanged.connect(sync_stone_slots)
                 refine_input.textChanged.connect(sync_stone_refine)
 
@@ -17035,6 +17081,10 @@ class ItemSearchApp(QWidget):
 
         gamedata_menu.addAction(reform_action)
 
+        rune_material_action = QAction("石碑／符文材料查詢", self)
+        rune_material_action.triggered.connect(self.open_rune_material_tool)
+        gamedata_menu.addAction(rune_material_action)
+
         #多裝備比對
         multi_compare_action = QAction("多裝備比對工具", self)
         multi_compare_action.triggered.connect(self.open_multi_compare)
@@ -18315,7 +18365,7 @@ class ItemSearchApp(QWidget):
         if not current or " - " not in current:
             return None
         part, field = current.rsplit(" - ", 1)
-        if part not in refine_parts or part in ("符文石碑", "技能"):
+        if part not in refine_parts or part == "技能":
             return None
         if part == "寵物蛋" and field != "裝備":
             return None
@@ -18333,6 +18383,8 @@ class ItemSearchApp(QWidget):
         if target is None:
             return True
         part, field = target
+        if part == "符文石碑":
+            return bool(item.get("is_rune_monument"))
         name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part, field)
         if name_error is not None:
             return not name_error

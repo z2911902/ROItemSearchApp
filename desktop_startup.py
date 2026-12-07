@@ -17,6 +17,8 @@ import pandas as pd
 import requests
 from git_data_updates import canonical_data_filename, fetch_github_blobs, git_blob_sha, read_pending, write_pending
 
+from rune_data import RUNE_FILES, merge_rune_items
+
 from ro_core import (
     _runtime_merge_equipment_text,
     parse_lub_file,
@@ -26,6 +28,7 @@ from ro_core import (
 
 
 DATA_FILES = (
+    *RUNE_FILES,
     "iteminfo_new.lua", "USER_iteminfo_new.lua",
     "EquipmentProperties.lua", "USER_EquipmentProperties.lua",
     "EnchantList.lua", "ItemDBNameTbl.lua", "ItemReformSystem.lua",
@@ -168,9 +171,9 @@ def read_skill_table(path):
 def build_item_search_index(parsed_items, equipment_data):
     rows = []
     for item_id in sorted(parsed_items):
-        if item_id not in equipment_data:
-            continue
         item = parsed_items[item_id]
+        if item_id not in equipment_data and not item.get("is_rune_monument"):
+            continue
         name = str(item.get("name", ""))
         description = item.get("description", [])
         text = " ".join(str(value) for value in description) if isinstance(
@@ -480,7 +483,7 @@ class DesktopDataLoader:
         failures = []
         for filename in missing:
             self.check_cancelled()
-            if filename != "iteminfo_new.lua" and filename not in grf_files:
+            if filename != "iteminfo_new.lua" and filename not in grf_files and filename not in RUNE_FILES:
                 self.log(f"⚠ {filename}：本機模式無法重建，需另行提供此資料檔。")
                 continue
             destination = self.data_dir / filename
@@ -489,7 +492,12 @@ class DesktopDataLoader:
                 with TemporaryDirectory(prefix="grf-rebuild-", dir=self.data_dir) as temporary:
                     work_dir = Path(temporary)
                     output = work_dir / filename
-                    if filename == "iteminfo_new.lua":
+                    if filename in RUNE_FILES:
+                        source = game_dir / "System" / "Rune" / Path(filename).with_suffix(".lub").name
+                        if not source.is_file():
+                            raise FileNotFoundError(f"找不到本機資料：{source}")
+                        encoding = None
+                    elif filename == "iteminfo_new.lua":
                         source = game_dir / "System" / "iteminfo_new.lub"
                         if not source.is_file():
                             raise FileNotFoundError(f"找不到本機資料：{source}")
@@ -619,6 +627,7 @@ class DesktopDataLoader:
             )
         if not parsed or not equipment:
             raise ValueError("物品或裝備效果資料為空，請檢查資料檔案。")
+        parsed = merge_rune_items(parsed, self.data_dir)
         parsed = resolve_name_conflicts(parsed, equipment)
         self.check_cancelled()
         self.log("📖 載入技能清單與延遲資料...")

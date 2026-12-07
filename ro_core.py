@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 # RO CORE — REVIEWABLE VIEW
 # =============================================================================
 # 目的：讓 code review 可以沿著資料流逐段檢查，而不是從 11k+ 行單檔硬看。
@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.1"
+RO_CORE_VERSION = "v0.22.2"
 
 from dataclasses import dataclass, field
 import ast
@@ -172,9 +172,11 @@ def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
     if part_name in ("服飾頭上", "服飾頭中", "服飾頭下", "服飾斗篷") and field_type.startswith("卡片"):
         if any(keyword in name for keyword in ("效果", "經驗", "特效", "腳印")):
             return ""
-        # The parenthesized location is required, including for levelled stones.
-        target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下", "服飾斗篷": "披肩"}[part_name]
-        allowed = (target, "雙重") if part_name == "服飾斗篷" else (target,)
+        if part_name == "服飾斗篷":
+            return "" if re.search(r"[（(]\s*(?:披肩|雙重)\s*[）)]", name) else "服飾斗篷卡片欄只能放入名稱含「(披肩)」或「(雙重)」的道具，或名稱含「效果」「經驗」的道具。"
+        # Head costume slots require the parenthesized location on a stone.
+        target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下"}[part_name]
+        allowed = (target,)
         stone = re.search(r"石\s*(?:(?:[IVXⅠ-Ⅻ]+|\d+|Lv\.?\s*\d+)\s*)?[（(]\s*(頭上|頭中|頭下|披肩|雙重)\s*[）)]\s*$", name, re.IGNORECASE)
         targets = "或".join(f"石({location})" for location in allowed)
         return "" if stone and stone[1] in allowed else f"{part_name}卡片欄只能放入名稱標示「{targets}」的道具，或名稱含「效果」「經驗」的道具。"
@@ -4429,6 +4431,8 @@ def build_production_core_runtime(
             verbose=verbose,
         )
 
+    from rune_data import merge_rune_items
+    parsed_items = merge_rune_items(parsed_items, data_path)
     parsed_items = resolve_name_conflicts(parsed_items, equipment_data)
     skill_entries = _runtime_load_python_variable(
         skill_entries_path,
@@ -9479,6 +9483,7 @@ STAGE19_RRF_SESSION_OPCODE_NAMES = {
 }
 
 STAGE19_RRF_IMPORT_PACKET_NAMES = {
+    0x00B0: "HEADER_ZC_PAR_CHANGE",
     0x010F: "HEADER_ZC_SKILLINFO_LIST",
     0x0141: "HEADER_ZC_COUPLESTATUS",
     0x0983: "HEADER_ZC_MSG_STATE_CHANGE3",
@@ -9588,6 +9593,10 @@ def stage19_build_rrf_import_text(snapshot):
             if name:
                 blocks.append(_stage19_rrf_legacy_chunk(
                     "UnknownContainingPet", name, getattr(chunk, "data", b"")))
+        if getattr(chunk, "container_type", None) == 4:
+            name = {2030: "MaxHp", 2032: "MaxSp"}.get(getattr(chunk, "chunk_id", None))
+            if name:
+                blocks.append(_stage19_rrf_legacy_chunk("Status", name, getattr(chunk, "data", b"")))
 
     # 技能清單 / 四轉素質更新 / STATE_CHANGE3
     for packet in packets:
@@ -9972,7 +9981,91 @@ def stage19_rrf_parse_pet_and_ammo_from_text(content, parsed_items, data_dir=Non
     return {"fields": fields, "warnings": warnings}
 
 
-def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_items, job_dict, default_json=None):
+def stage19_rrf_apply_missing_hpsp(output, replay_text, data_dir, job_id, *, runtime=None, refine_parts=None):
+    """Infer missing table entries using imported equipment/skills and RRF maxima.
+
+    The result is a base value under the calculator's known effects, not an
+    independently recorded server base value. Never feed a final maximum into
+    a base-value field without reversing its multipliers.
+    """
+    import struct
+    import math
+
+    tables, _ = stage20_load_job_status_tables(data_dir)
+    row = tables.get(job_id, tables.get(str(job_id), {}))
+    index = _stage20_int(output.get("BaseLv")) - 201
+    missing = []
+    for stat, field in (("HP", "MHP"), ("SP", "MSP")):
+        values = row.get(stat, []) if isinstance(row, dict) else []
+        if not (0 <= index < len(values) and _stage20_number(values[index]) > 0):
+            missing.append((stat, field))
+    if not missing:
+        return []
+    maxima = {}
+    for stat, name in (("HP", "MaxHp"), ("SP", "MaxSp")):
+        match = re.search(r"\[Chunk Status\] Unparsed opcode " + name
+                          + r", Length=4\s+[^\{]*\{([^}]*)\}", str(replay_text), re.DOTALL)
+        if match:
+            raw = bytes.fromhex(" ".join(_stage19_rrf_extract_hex_bytes(match[1])))
+            if len(raw) == 4:
+                maxima[stat] = int.from_bytes(raw, "little")
+    # Initial snapshot takes precedence over later buffs/equipment changes.
+    for block in re.findall(r"packet HEADER_ZC_PAR_CHANGE[^\{]*\{([^}]*)\}", str(replay_text)):
+        raw = bytes.fromhex(" ".join(_stage19_rrf_extract_hex_bytes(block)))
+        if len(raw) == 8:
+            _, parameter, value = struct.unpack("<HHI", raw)
+            stat = {6: "HP", 8: "SP"}.get(parameter)
+            if stat and stat not in maxima:
+                maxima[stat] = value
+    available = [(stat, field) for stat, field in missing if maxima.get(stat, 0) > 0]
+    if not maxima:
+        return []
+    warnings = [f"職業表缺少 {stat} 基礎值，RRF 也沒有最大 {stat}，請手動輸入。"
+                for stat, field in missing if maxima.get(stat, 0) <= 0]
+    if not available:
+        return warnings
+    try:
+        runtime = runtime or build_production_core_runtime(data_dir)
+        if refine_parts is None:
+            slots = {"頭上": 10, "頭中": 11, "頭下": 12, "鎧甲": 2, "右手(武器)": 4,
+                     "左手(盾牌)": 3, "披肩": 5, "鞋子": 6, "飾品右": 7, "飾品左": 8,
+                     "影子鎧甲": 30, "影子手套": 31, "影子盾牌": 32, "影子鞋子": 33,
+                     "影子耳環右": 34, "影子墬子左": 35, "服飾頭上": 41, "服飾頭中": 42,
+                     "服飾頭下": 43, "服飾斗篷": 44, "符文石碑": 100, "寵物蛋": 101, "技能": 102}
+            refine_parts = {name: {"slot": slot} for name, slot in slots.items()}
+        request = character_build_to_equipment_request(output, data=runtime.data, refine_parts=refine_parts)
+        request.enabled_skill_levels = {
+            int(skill): int(level) for skill, level in re.findall(
+                r"EnableSkill\(\s*(\d+)\s*,\s*(\d+)\s*\)", str(output.get("技能_note", "")))
+        }
+        context = CalculationContext()
+        effects = calculate_equipment_effects(request, runtime.data, context=context,
+                    dependencies=fork_core_dependencies(runtime.core.dependencies))
+        status = stage20_calculate_status(request=request, data=runtime.data, context=context,
+                    effect_result=effects, data_dir=data_dir, settings={})
+        inferred = {}
+        for stat, field in available:
+            prefix, attr = ("hp", "vit") if stat == "HP" else ("sp", "int")
+            percent = 1 + status["hpsp"][f"{prefix}_percent_bonus"] / 100
+            slope = (1 + status["stats"][f"total_{attr}"] / 100) * percent
+            offset = status["hpsp"][f"{prefix}_flat"] * percent
+            if slope <= 0 or not math.isfinite(slope):
+                raise ValueError(f"{stat} 倍率無效")
+            base = max(1, math.ceil((maxima[stat] - offset) / slope - 1e-9))
+            # Validate against the forward formula, including integer rounding.
+            if int(base * slope + offset) != maxima[stat]:
+                raise ValueError(f"{stat} 無法以整數基礎值重現 RRF 最大值")
+            inferred[field] = str(base)
+        output.update(inferred)
+        combat = dict(output.get(CHARACTER_BUILD_COMBAT_KEY) or {})
+        combat.update(hpsp_input_widget=True, use_logout_hpsp=False)
+        output[CHARACTER_BUILD_COMBAT_KEY] = combat
+    except Exception as exc:
+        warnings.append(f"RRF 基礎 HP/SP 反推失敗，請手動輸入：{exc}")
+    return warnings
+
+
+def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_items, job_dict, default_json=None, *, runtime=None):
     import json
     from pathlib import Path
     data_dir = Path(data_dir)
@@ -10014,6 +10107,7 @@ def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_
     pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, parsed_items, data_dir)
     output.update(pet_and_ammo["fields"])
     warnings.extend(pet_and_ammo["warnings"])
+    warnings.extend(stage19_rrf_apply_missing_hpsp(output, replay_text, data_dir, main_job_id, runtime=runtime))
 
     return {
         "desktop_json": output,
@@ -10029,7 +10123,7 @@ def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_
     }
 
 
-def stage19_build_rrf_desktop_json_from_snapshot(snapshot, data_dir, parsed_items, job_dict, default_json=None):
+def stage19_build_rrf_desktop_json_from_snapshot(snapshot, data_dir, parsed_items, job_dict, default_json=None, *, runtime=None):
     """RRF snapshot -> Stage19 Desktop/Web 共用 JSON。"""
     replay_text = stage19_build_rrf_import_text(snapshot)
     return stage19_build_rrf_desktop_json_from_dump_text(
@@ -10038,10 +10132,11 @@ def stage19_build_rrf_desktop_json_from_snapshot(snapshot, data_dir, parsed_item
         parsed_items,
         job_dict,
         default_json=default_json,
+        runtime=runtime,
     )
 
 
-def stage19_build_rrf_desktop_json_from_rrf_file(rrf_path, data_dir, parsed_items, job_dict, default_json=None):
+def stage19_build_rrf_desktop_json_from_rrf_file(rrf_path, data_dir, parsed_items, job_dict, default_json=None, *, runtime=None):
     """RRF 檔案 -> Stage19 Desktop/Web 共用 JSON；不呼叫外部 EXE。"""
     snapshot = stage19_read_rrf_snapshot(rrf_path)
     return stage19_build_rrf_desktop_json_from_snapshot(
@@ -10050,10 +10145,11 @@ def stage19_build_rrf_desktop_json_from_rrf_file(rrf_path, data_dir, parsed_item
         parsed_items,
         job_dict,
         default_json=default_json,
+        runtime=runtime,
     )
 
 
-def stage19_build_rrf_desktop_json_from_rrf_bytes(rrf_bytes, data_dir, parsed_items, job_dict, default_json=None):
+def stage19_build_rrf_desktop_json_from_rrf_bytes(rrf_bytes, data_dir, parsed_items, job_dict, default_json=None, *, runtime=None):
     """RRF bytes -> Stage19 Desktop/Web 共用 JSON；供 Web API 直接使用。"""
     snapshot = stage19_read_rrf_snapshot_from_bytes(rrf_bytes)
     return stage19_build_rrf_desktop_json_from_snapshot(
@@ -10062,6 +10158,7 @@ def stage19_build_rrf_desktop_json_from_rrf_bytes(rrf_bytes, data_dir, parsed_it
         parsed_items,
         job_dict,
         default_json=default_json,
+        runtime=runtime,
     )
 
 
@@ -10630,7 +10727,7 @@ def stage20_calculate_status(
             "name": str(job_info.get("name", "") or ""),
             "hpsp_table_available": bool(job_base_hp or job_base_sp),
             "mhp_msp_display": bool(job_info.get("MHP_MSP", False)),
-            "hpsp_input_widget": bool(job_info.get("HP_SP_widget", False)),
+            "hpsp_input_widget": bool(settings.get("hpsp_input_widget", False)),
         },
     }
 
@@ -10775,9 +10872,12 @@ def stage21_build_equipment_item_summary(
             item_data.get("kr_name", "") or ""
         ),
         "slot": slot,
-        "is_equipment": True,
+        "is_equipment": equipment_block is not None,
+        "is_rune_monument": bool(item_data.get("is_rune_monument")),
+        "rune_max_groups": item_data.get("rune_max_groups"),
         "description_preview": (
-            " ".join(descriptions)[:320]
+            "\n".join(descriptions) if item_data.get("is_rune_monument")
+            else " ".join(descriptions)[:320]
         ),
         "equip_type": meta["equip_type"],
         "weapon_type": meta["weapon_type"],
@@ -10841,10 +10941,13 @@ def stage21_search_equipment_items(
         )
 
         # 完整保留 Desktop 行為：只接受 equipment_data 內的 ID。
-        if block is None:
+        if block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
             continue
 
         if not isinstance(item, dict):
+            continue
+
+        if part_name == "符文石碑" and not item.get("is_rune_monument"):
             continue
 
         # No scope means the central Web search keeps its full result set.
@@ -10922,7 +11025,7 @@ def stage21_get_equipment_item(
         None,
     )
 
-    if not isinstance(item, dict) or block is None:
+    if not isinstance(item, dict) or (block is None and not item.get("is_rune_monument")):
         return None
 
     return stage21_build_equipment_item_summary(
@@ -12021,6 +12124,7 @@ def calculate_character_build(
         "hp_percent": _character_build_int((runtime_overrides or {}).get("hp_percent", 100), 100),
         "sp_percent": _character_build_int((runtime_overrides or {}).get("sp_percent", 100), 100),
         "use_logout_hpsp": bool((runtime_overrides or {}).get("use_logout_hpsp", False)),
+        "hpsp_input_widget": bool((runtime_overrides or {}).get("hpsp_input_widget", False)),
     }
     try:
         status = stage20_calculate_status(
