@@ -689,8 +689,8 @@
 2382,MI_ECHOSONG,回音之歌,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 2383,MI_HARMONIZE,和聲演奏,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 2412,WM_LESSON,課程,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
-2413,WM_METALICSOUND,重金屬音樂,magic,0,,,,10,(600+Sklv*120)*BaseLv/100,0,2,,,,,,5357,(600+Sklv*156)*BaseLv/100,,,,,,,,,0,0
-2414,WM_REVERBERATION,殘響,magic,0,,,,5,(700+Sklv*300)*BaseLv/100,0,-10,,,,,,5357,(700+Sklv*3.90)*BaseLv/100,,,,,,,,,0,0
+2413,WM_METALICSOUND,重金屬音樂,magic,0,0,0,,10,(600+Sklv*120)*BaseLv/100,0,2,,,,,,5357,(600+Sklv*156)*BaseLv/100,,,,0,0,,,,0,1
+2414,WM_REVERBERATION,殘響,magic,0,0,0,,5,(700+Sklv*300)*BaseLv/100,0,-10,,,,,,5357,(700+Sklv*3.90)*BaseLv/100,,,,0,0,,,,0,1
 2417,WM_DOMINION_IMPULSE,支配動力,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 2418,WM_SEVERE_RAINSTORM,大暴雨,physical,1,,,,5,((WPon(13|14)120:100)*Sklv+(total_DEX+total_AGI)/2)*BaseLv/100,0,12,,,,,,,,,,,,,,,,0,0
 2419,WM_POEMOFNETHERWORLD,絕望之歌,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
@@ -1071,7 +1071,7 @@
 5353,TR_ROSEBLOSSOM,玫瑰箭矢,physical,1,,,,5,(200+Sklv*2000+total_CON*3*5)*BaseLv/100,0,-2,,(250+Sklv*2800+total_CON*3*5)*BaseLv/100,0,1,,,,,,,0,0,,,,0,0
 5354,TR_ROSEBLOSSOM_ATK,玫瑰箭矢_ATK,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 5355,TR_RHYTHMSHOOTING,節奏射擊,physical,1,,,,5,(550+Sklv*950+total_CON*5*5)*BaseLv/100,0,3,,,,,,5357,(850+Sklv*1050+total_CON*7*5)*BaseLv/100,,,,,,,,,0,0
-5356,TR_METALIC_FURY,金屬狂怒,magic,0,,,,5,(Sklv*3850+total_SPL*1.5*GSklv(5357))*BaseLv/100,0,1,,,,,,5357,(Sklv*4650+total_SPL*2*GSklv(5357))*BaseLv/100,,,,,,,,,0,0
+5356,TR_METALIC_FURY,金屬狂怒,magic,0,0,0,,5,(Sklv*3850+total_SPL*1.5*GSklv(5357))*BaseLv/100,0,1,,,,,,5357,(Sklv*4650+total_SPL*2*GSklv(5357))*BaseLv/100,,,,0,0,,,,0,1
 5357,TR_SOUNDBLEND,混聲烙印,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 5358,TR_GEF_NOCTURN,葛帔尼亞夜曲,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 5359,TR_ROKI_CAPRICCIO,洛基奏鳴曲,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
@@ -1237,7 +1237,7 @@
 6518,CD_DIVINUS_FLOS,神聖花雨,magic,0,,0,,5,(4000*Sklv+70*GSklv(5276)+total_SPL*10)*BaseLv/100,6,-5,,,,,,,,,,,0,0,,,,0,0
 6519,IQ_BLAZING_FLAME_BLAST,烈焰爆彈,physical,1,,0,,5,(2000+3800*Sklv+total_POW*5)*BaseLv/100,0,-7,0.5,,,,,5243,(3500+4200*Sklv+total_POW*8)*BaseLv/100,,,,0,0,,,,0,0
 6520,WH_WILD_WALK,狂野疾行,physical,1,,0,,5,(1800+2800*Sklv+total_CON*5+(GSklv(5325)+GSklv(128))*30)*BaseLv/100,0,3,0.5,,,,,,,,,,0,0,,,,0,0
-6521,TR_RHYTHMICAL_WAVE,節奏戰波,magic,0,,,,5,(250+Sklv*3650+total_SPL*2*GSklv(5349))*BaseLv/100,0,-5,0,,,,,5351,(450+Sklv*4650+total_SPL*3.5*GSklv(5349))*BaseLv/100,,,,,,,,,0,0
+6521,TR_RHYTHMICAL_WAVE,節奏戰波,magic,0,0,0,,5,(250+Sklv*3650+total_SPL*2*GSklv(5349))*BaseLv/100,0,-5,0,,,,,5351,(450+Sklv*4650+total_SPL*3.5*GSklv(5349))*BaseLv/100,,,,0,0,,,,0,1
 6522,ABC_ABYSS_FLAME_ATK,深淵之焰(擴散),magic,0,,0,,,((820+GSklv(5312)*30)*Sklv+total_SPL*7)*BaseLv/100,3,3,,,,,,,,,,,0,0,,,,0,0
 8001,HLIF_HEAL,治癒之手,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 8002,HLIF_AVOID,輕捷移動,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0

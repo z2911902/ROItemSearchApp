@@ -167,6 +167,8 @@ def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
     """
     name = re.sub(r"\^[0-9a-fA-F]{6}", "", str(name or "")).strip()
     name = re.sub(r"\s*\[\d+\]\s*$", "", name).strip()
+    if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) and (part_name != "寵物蛋" or field_type != "裝備"):
+        return "寵物蛋只能放入寵物蛋裝備欄，不能作為其他部位的裝備或卡片／附魔。"
     if part_name == "寵物蛋" and field_type == "裝備":
         return "" if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) else "寵物蛋欄只能放入名稱含「魔物蛋」或「寵物蛋」的道具。"
     if part_name in ("服飾頭上", "服飾頭中", "服飾頭下", "服飾斗篷") and field_type.startswith("卡片"):
@@ -10986,6 +10988,7 @@ def stage21_search_equipment_items(
     field_type="裝備",
     equipped_item_id=None,
     ignore_slot_restrictions=False,
+    include_restricted=False,
 ):
     """與目前 Desktop update_combobox() 語意一致。
 
@@ -11036,8 +11039,9 @@ def stage21_search_equipment_items(
         if not isinstance(item, dict):
             continue
 
+        slot_error = ""
         if not ignore_slot_restrictions and part_name == "符文石碑" and not item.get("is_rune_monument"):
-            continue
+            slot_error = "符文石碑欄只能放入符文石碑。"
 
         # No scope means the central Web search keeps its full result set.
         # Apply slot rules before pagination so valid results are not hidden
@@ -11045,13 +11049,14 @@ def stage21_search_equipment_items(
         if not ignore_slot_restrictions and part_name and part_name not in ("符文石碑", "技能"):
             name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type)
             if name_error is not None:
-                if name_error:
-                    continue
+                slot_error = name_error
             else:
                 if str(field_type).startswith("卡片") and iteminfo_restriction(item)[0] not in ("card", "enchant"):
-                    continue
-                if iteminfo_slot_error(item, part_name, field_type, strict=True, equipped_item=equipped_item):
-                    continue
+                    slot_error = "卡片欄只能放入卡片或附魔。"
+                else:
+                    slot_error = iteminfo_slot_error(item, part_name, field_type, strict=True, equipped_item=equipped_item)
+        if slot_error and not include_restricted:
+            continue
 
         descriptions = _stage21_description_lines(
             item.get("description", [])
@@ -11075,6 +11080,9 @@ def stage21_search_equipment_items(
                 block,
             )
         )
+        if include_restricted:
+            matches[-1]["slot_restricted"] = bool(slot_error)
+            matches[-1]["slot_error"] = slot_error
 
     total = len(matches)
     return {
