@@ -1271,8 +1271,12 @@ def parse_lua_effects_with_variables(
 
             results.append(f"🛠️ 類型：{eq_type}")
             for idx, val in enumerate(stat_values):
+                name = stat_names_list[idx] if idx < len(stat_names_list) else f"未知{idx}"
+                if name in ("屬性", "武器屬性"):
+                    element = dependencies.require("element_map").get(val, f"未知屬性({val})")
+                    results.append(f"{name}：{element}")
+                    continue
                 if val != 0:
-                    name = stat_names_list[idx] if idx < len(stat_names_list) else f"未知{idx}"
                     results.append(f"{name} {val:+d}")
             continue
 
@@ -1290,8 +1294,12 @@ def parse_lua_effects_with_variables(
             stat_names = dependencies.require("stat_name_sets").get(equip_type, dependencies.require("stat_name_sets")["armor"])
             
             for idx, val in enumerate(stat_values):
+                stat_name = stat_names[idx] if idx < len(stat_names) else f"未知{idx}"
+                if stat_name in ("屬性", "武器屬性"):
+                    element = dependencies.require("element_map").get(val, f"未知屬性({val})")
+                    results.append(f"{stat_name}：{element}")
+                    continue
                 if val != 0:
-                    stat_name = stat_names[idx] if idx < len(stat_names) else f"未知{idx}"
                     # ✅ 儲存武器或防具類型
                     context.armor_weapon_map[current_location_slot] = equip_type
                     # 儲存武器或防具等級
@@ -9471,6 +9479,7 @@ def stage19_apply_skill_level_change(tree_payload, levels, code, target_level):
 # 這裡刻意不依賴 PySide6 / FastAPI / subprocess，也不產生 replay dump txt。
 
 STAGE19_RRF_SESSION_OPCODE_NAMES = {
+    1050: "EquipArrowIndex",
     1010: "Aid",
     1014: "Job",
     1016: "Level",
@@ -9927,16 +9936,25 @@ def stage19_rrf_parse_pet_and_ammo_from_text(content, parsed_items, data_dir=Non
                 record = None
             elif record is not None:
                 record[tag] = value
+        arrow_index_bytes = chunk("Session", "EquipArrowIndex")
+        arrow_index = (int.from_bytes(arrow_index_bytes, "little", signed=True)
+                       if arrow_index_bytes is not None and len(arrow_index_bytes) == 4 else None)
         ammo = []
         for record in records:
-            location = int.from_bytes(record.get(0x11E, b""), "little")
+            inventory_index = int.from_bytes(record.get(0x11D, b""), "little")
             item_id = int.from_bytes(record.get(0x123, b""), "little")
-            if location & 0x8000 and item_id:
+            # 0x11E describes compatible equipment locations, not the currently
+            # equipped item. The replay's selected inventory index is decisive.
+            if arrow_index is not None and arrow_index > 0 and inventory_index == arrow_index and item_id:
                 ammo.append(item_id)
         if len(ammo) == 1:
             fields["投擲物品_equip"] = item_name(ammo[0])
         elif ammo:
-            warnings.append("背包有多筆已裝備箭矢／彈藥，請手動確認投擲物品。")
+            warnings.append("背包索引重複，無法唯一對應目前裝備的投擲物品。")
+        elif arrow_index is not None and arrow_index > 0:
+            warnings.append(f"找不到目前裝備的投擲物品（背包索引 {arrow_index}），請手動確認。")
+        elif arrow_index is None and any(int.from_bytes(r.get(0x11E, b""), "little") & 0x8000 for r in records):
+            warnings.append("RRF 缺少 EquipArrowIndex，無法判斷目前裝備的投擲物品。")
 
     pet_container = "UnknownContainingPet"
     pet_id = chunk(pet_container, "PetId")
