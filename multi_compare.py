@@ -157,6 +157,7 @@ class MultiCompareService:
     def __init__(self, main_window, context=None):
         self.main_window = main_window
         self.context = dict(context or {})
+        self.force_calculation = False
 
     def update_context(self, context=None):
         if context:
@@ -452,13 +453,15 @@ class MultiCompareService:
     def _calculate_character_build_core(self, build, *, for_saved_build=False):
         if not isinstance(build, CoreCharacterBuild):
             build = CoreCharacterBuild.from_dict(build)
+        overrides = dict(self._core_runtime_overrides(for_saved_build=for_saved_build, build=build) or {})
+        overrides["ignore_slot_restrictions"] = self.force_calculation
         return core_calculate_character_build(
             build,
             runtime=self._core_build_runtime(),
             stat_fields=self._ctx("stat_fields", {}) or {},
             refine_parts=self._ctx("refine_parts", {}) or {},
             grade_index_maps=self._ctx("grade_index_maps", {}) or {},
-            runtime_overrides=self._core_runtime_overrides(for_saved_build=for_saved_build, build=build),
+            runtime_overrides=overrides,
         )
 
     def _collect_compare_equipment_from_build(self, build, calculation):
@@ -918,6 +921,8 @@ class MultiCompareDialog(QDialog):
         self.add_json_button = QPushButton("加入專案檔...")
         self.remove_json_button = QPushButton("移除選擇")
         self.clear_json_button = QPushButton("清空專案檔")
+        self.force_calculation_checkbox = QCheckBox("強制計算")
+        self.force_calculation_checkbox.setToolTip("略過裝備及卡片部位限制，計算目前設定或加入的專案檔。")
 
         self.show_current_checkbox = QCheckBox("顯示目前設定")
         # 主程式已有命名/已載入專案時才預設顯示「目前設定」；
@@ -950,6 +955,7 @@ class MultiCompareDialog(QDialog):
         toolbar.addWidget(self.add_json_button)
         toolbar.addWidget(self.remove_json_button)
         toolbar.addWidget(self.clear_json_button)
+        toolbar.addWidget(self.force_calculation_checkbox)
         toolbar.addSpacing(16)
         toolbar.addWidget(self.show_current_checkbox)
         toolbar.addWidget(self.only_diff_checkbox)
@@ -1350,11 +1356,38 @@ class MultiCompareDialog(QDialog):
                     return idx
         return None
 
+    def _calculate_with_force_retry(self, calculate):
+        self.service.force_calculation = self.force_calculation_checkbox.isChecked()
+        try:
+            return calculate()
+        except ValueError as exc:
+            if self.service.force_calculation or "裝備部位不符" not in str(exc):
+                raise
+            message = QMessageBox(self)
+            message.setWindowTitle("多裝備比對：部位限制")
+            message.setIcon(QMessageBox.Warning)
+            message.setText(str(exc))
+            checkbox = QCheckBox("強制計算（略過裝備及卡片部位限制）", message)
+            message.setCheckBox(checkbox)
+            proceed = message.addButton("繼續計算", QMessageBox.AcceptRole)
+            message.addButton(QMessageBox.Cancel)
+            message.exec()
+            if message.clickedButton() != proceed or not checkbox.isChecked():
+                return None
+            self.force_calculation_checkbox.setChecked(True)
+            self.service.force_calculation = True
+            return calculate()
+
     def refresh_current_snapshot(self):
         try:
             self.status_label.setText("正在更新目前設定...")
             QApplication.processEvents()
-            self.current_snapshot = self.service.create_current_compare_snapshot("目前設定")
+            snapshot = self._calculate_with_force_retry(
+                lambda: self.service.create_current_compare_snapshot("目前設定"))
+            if snapshot is None:
+                self.status_label.setText("已取消計算")
+                return
+            self.current_snapshot = snapshot
             self.refresh_tables()
             self.status_label.setText("目前設定已更新")
         except Exception as exc:
@@ -1377,7 +1410,10 @@ class MultiCompareDialog(QDialog):
             for i, path in enumerate(paths, 1):
                 self.status_label.setText(f"計算 {i}/{len(paths)}：{Path(path).name}")
                 QApplication.processEvents()
-                snapshot = self.service.create_json_compare_snapshot(path)
+                snapshot = self._calculate_with_force_retry(
+                    lambda: self.service.create_json_compare_snapshot(path))
+                if snapshot is None:
+                    break
                 replaced = False
                 for idx, old in enumerate(self.json_snapshots):
                     if old.get("source") == path:
