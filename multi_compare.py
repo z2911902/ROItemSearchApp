@@ -157,7 +157,12 @@ class MultiCompareService:
     def __init__(self, main_window, context=None):
         self.main_window = main_window
         self.context = dict(context or {})
-        self.force_calculation = False
+        self.force_calculation = self.kro_unrestricted()
+
+    def kro_unrestricted(self):
+        kro_enabled = getattr(self.main_window, "should_load_kro_equipment_data", None)
+        return bool(kro_enabled() if callable(kro_enabled)
+                    else getattr(self.main_window, "load_kro_equipment_data", False))
 
     def update_context(self, context=None):
         if context:
@@ -454,7 +459,7 @@ class MultiCompareService:
         if not isinstance(build, CoreCharacterBuild):
             build = CoreCharacterBuild.from_dict(build)
         overrides = dict(self._core_runtime_overrides(for_saved_build=for_saved_build, build=build) or {})
-        overrides["ignore_slot_restrictions"] = self.force_calculation
+        overrides["ignore_slot_restrictions"] = self.force_calculation or self.kro_unrestricted()
         return core_calculate_character_build(
             build,
             runtime=self._core_build_runtime(),
@@ -922,6 +927,8 @@ class MultiCompareDialog(QDialog):
         self.remove_json_button = QPushButton("移除選擇")
         self.clear_json_button = QPushButton("清空專案檔")
         self.force_calculation_checkbox = QCheckBox("強制計算")
+        self.force_calculation_checkbox.setChecked(self.service.force_calculation)
+        self.force_calculation_checkbox.setEnabled(not self.service.kro_unrestricted())
         self.force_calculation_checkbox.setToolTip("略過裝備及卡片部位限制，計算目前設定或加入的專案檔。")
 
         self.show_current_checkbox = QCheckBox("顯示目前設定")

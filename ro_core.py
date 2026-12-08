@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.3"
+RO_CORE_VERSION = "v0.22.8"
 
 from dataclasses import dataclass, field
 import ast
@@ -173,6 +173,8 @@ def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
         if any(keyword in name for keyword in ("效果", "經驗", "特效", "腳印", "貪婪")):
             return ""
         if part_name == "服飾斗篷":
+            if name == "23週年紀念":
+                return ""
             return "" if re.search(r"[（(]\s*(?:披肩|雙重)\s*[）)]", name) else "服飾斗篷卡片欄只能放入名稱含「(披肩)」或「(雙重)」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」的道具。"
         # Head costume slots require the parenthesized location on a stone.
         target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下"}[part_name]
@@ -3150,6 +3152,7 @@ class EquipmentCalculationData:
     custom_sort_orders: dict[str, list[str]] = field(default_factory=dict)
     job_dict: dict[Any, dict[str, Any]] = field(default_factory=dict)
     stat_name_sets: dict[str, list[str]] = field(default_factory=dict)
+    include_kro: bool = False
 
 
 def _iter_item_ids_by_name(
@@ -3406,7 +3409,8 @@ def calculate_equipment_effects(
     if not isinstance(data, EquipmentCalculationData):
         raise TypeError("data 必須是 EquipmentCalculationData")
 
-    validate_iteminfo_equipment_request(request, data.parsed_items)
+    if not data.include_kro:
+        validate_iteminfo_equipment_request(request, data.parsed_items)
 
     context = context or CalculationContext()
     dependencies = dependencies or CoreDependencies()
@@ -4471,6 +4475,7 @@ def build_production_core_runtime(
     dependencies.validate(CORE_LUA_DEPENDENCY_NAMES)
 
     data = EquipmentCalculationData(
+        include_kro=bool(include_kro),
         parsed_items=parsed_items,
         equipment_data=equipment_data,
         skill_entries=skill_entries,
@@ -6483,6 +6488,8 @@ def search_stage17_damage_skills(data_dir, job_dict, job_id=0, query="", limit=5
                                         for name, value in row.items() if "Calculation" in name)],
             "hits": _stage17_text(row.get("hits")) or "1",
             "element": _stage17_int(row.get("element"), 0),
+            "ignore_projectile_element": stage17_ignores_projectile_element(row),
+            "magic_projectile_element": _stage17_int(row.get("magic_projectile_element", 0)) == 1,
             "critical_hit": _stage17_number(row.get("Critical_hit"), 0),
             "has_combo": bool(_stage17_text(row.get("combo")) and _stage17_text(row.get("combo_hits"))),
             "source_index": row["_source_index"],
@@ -7500,6 +7507,58 @@ def stage17_calculate_effective_cri(
     return round((base_cri + equip_cri) * cri_multiplier - monster_luk * 0.2)
 
 
+def stage17_equipment_attack_elements(parsed_items, equipment_data, weapon_name="", projectile_name=""):
+    """Read element IDs from equipment metadata, preserving neutral (0).
+
+    None means absent/unknown metadata; it must never be conflated with 0.
+    Read the original Stat field rather than numeric effect totals, since
+    elements are categorical and must not be added together.
+    """
+    def metadata(name, allowed_types):
+        if not name:
+            return None, ""
+        for item_id in _iter_item_ids_by_name(parsed_items, name):
+            block = (equipment_data or {}).get(item_id, (equipment_data or {}).get(str(item_id), ""))
+            type_match = re.search(r'Type\s*=\s*["\'](\w+)["\']', str(block))
+            stat_match = re.search(r'Stat\s*=\s*\{\s*([+-]?\d+)\s*[,}]', str(block))
+            if not type_match or type_match[1] not in allowed_types:
+                continue
+            if stat_match and 0 <= int(stat_match[1]) <= 9:
+                return int(stat_match[1]), type_match[1]
+        return None, ""
+
+    weapon, _ = metadata(weapon_name, {"Mweapon"})
+    projectile, kind = metadata(projectile_name, {"ammo", "Cannonball"})
+    return weapon, projectile, kind
+
+
+def stage17_ignores_projectile_element(skill_row):
+    """The negative checkbox is authoritative; support the previous positive field."""
+    if "ignore_projectile_element" in skill_row:
+        return _stage17_int(skill_row.get("ignore_projectile_element", 0)) == 1
+    if "projectile_element" in skill_row:
+        return _stage17_int(skill_row.get("projectile_element", 0)) != 1
+    return False
+
+
+def stage17_resolve_attack_element(skill_row, *, weapon_element=None,
+                                   projectile_element=None, projectile_type=""):
+    """Physical opts out of projectiles; magic opts in and never inherits weapons."""
+    original = _stage17_int(skill_row.get("element", 0), 0)
+    attack_type = (_stage17_text(skill_row.get("attack_type")) or "physical").lower()
+    cannon_allowed = projectile_type != "Cannonball" or _stage17_int(skill_row.get("skill_cannon", 0)) == 1
+    if attack_type == "magic":
+        if (_stage17_int(skill_row.get("magic_projectile_element", 0)) == 1
+                and cannon_allowed and projectile_element is not None):
+            return projectile_element
+        return original
+    if original != 0 or attack_type != "physical":
+        return original
+    if not stage17_ignores_projectile_element(skill_row) and cannon_allowed and projectile_element is not None:
+        return projectile_element
+    return weapon_element if weapon_element is not None else original
+
+
 def calculate_stage17_damage(*, request, data, context, effect_result, data_dir, damage):
     """拆分前 Desktop 傷害計算的 Qt-free 核心。
 
@@ -7672,7 +7731,15 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
     sevenwind = _stage17_int(used.get(425, 0)) == 1
     row_element = _stage17_int(row.get("element", 0), 0)
     attack_element = damage.get("attack_element", None)
-    attack_element = row_element if attack_element is None else _stage17_int(attack_element, row_element)
+    if attack_element is None:
+        weapon_name = next((s.equip_name for s in request.slots if s.slot_id == 4), "")
+        projectile_name = next((s.equip_name for s in request.slots if s.slot_id == 110), "")
+        weapon_element, projectile_element, projectile_type = stage17_equipment_attack_elements(
+            data.parsed_items, data.equipment_data, weapon_name, projectile_name)
+        attack_element = stage17_resolve_attack_element(row, weapon_element=weapon_element,
+            projectile_element=projectile_element, projectile_type=projectile_type)
+    else:
+        attack_element = _stage17_int(attack_element, row_element)
     front_base = fatk if weapon_class in STAGE17_DEX_WEAPON_CLASSES else natk
     front_element = attack_element if sevenwind else 0
     front_atk = int(front_base * 2 * stage17_get_damage_multiplier(front_element, target_element, target_element_lv) / 100)
@@ -8284,6 +8351,8 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
             "level": skill_level,
             "attack_type": attack_type,
             "attack_element": attack_element,
+            "ignore_projectile_element": stage17_ignores_projectile_element(row),
+            "magic_projectile_element": _stage17_int(row.get("magic_projectile_element", 0)) == 1,
             "formula": formula,
             "formula_source": formula_source,
             "hits": skill_hits,
@@ -10916,6 +10985,7 @@ def stage21_search_equipment_items(
     part_name=None,
     field_type="裝備",
     equipped_item_id=None,
+    ignore_slot_restrictions=False,
 ):
     """與目前 Desktop update_combobox() 語意一致。
 
@@ -10960,19 +11030,19 @@ def stage21_search_equipment_items(
         )
 
         # 完整保留 Desktop 行為：只接受 equipment_data 內的 ID。
-        if block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
+        if not ignore_slot_restrictions and block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
             continue
 
         if not isinstance(item, dict):
             continue
 
-        if part_name == "符文石碑" and not item.get("is_rune_monument"):
+        if not ignore_slot_restrictions and part_name == "符文石碑" and not item.get("is_rune_monument"):
             continue
 
         # No scope means the central Web search keeps its full result set.
         # Apply slot rules before pagination so valid results are not hidden
         # behind the first page of items for a different slot.
-        if part_name and part_name not in ("符文石碑", "技能"):
+        if not ignore_slot_restrictions and part_name and part_name not in ("符文石碑", "技能"):
             name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type)
             if name_error is not None:
                 if name_error:
@@ -12086,7 +12156,7 @@ def _character_build_damage_payload(values, data, runtime_overrides, status, *, 
     }
     if runtime_overrides.get("skill_level") is not None:
         payload["skill_level"] = _character_build_int(runtime_overrides.get("skill_level"), 1)
-    if runtime_overrides.get("attack_element") is not None:
+    if runtime_overrides.get("attack_element") is not None and not runtime_overrides.get("attack_element_auto", False):
         payload["attack_element"] = _character_build_int(runtime_overrides.get("attack_element"), 0)
     formula_override = _character_build_text(runtime_overrides.get("formula_override"))
     if formula_override:

@@ -56,6 +56,66 @@
     Stat = {5, 120},
     Combiitem = {},
   },
+  [13250] = {
+    Type = "ammo",
+    Stat = {0, 10},
+  },
+  [13251] = {
+    Type = "ammo",
+    Stat = {0, 30},
+  },
+  [13252] = {
+    Type = "ammo",
+    Stat = {0, 45},
+  },
+  [13253] = {
+    Type = "ammo",
+    Stat = {0, 70},
+  },
+  [13254] = {
+    Type = "ammo",
+    Stat = {0, 100},
+  },
+  [13255] = {
+    Type = "ammo",
+    Stat = {1, 30},
+  },
+  [13256] = {
+    Type = "ammo",
+    Stat = {2, 30},
+  },
+  [13257] = {
+    Type = "ammo",
+    Stat = {4, 30},
+  },
+  [13258] = {
+    Type = "ammo",
+    Stat = {3, 30},
+  },
+  [13259] = {
+    Type = "ammo",
+    Stat = {5, 30},
+  },
+  [13294] = {
+    Type = "ammo",
+    Stat = {0, 50},
+  },
+  [1220001] = {
+    Type = "ammo",
+    Stat = {0, 30},
+  },
+  [1220002] = {
+    Type = "ammo",
+    Stat = {8, 30},
+  },
+  [1220003] = {
+    Type = "ammo",
+    Stat = {7, 30},
+  },
+  [1220004] = {
+    Type = "ammo",
+    Stat = {6, 30},
+  },
   [9999999999] = {},
 }
 Combiitem = {

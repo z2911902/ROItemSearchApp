@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.13-261208"
+Version = "v0.10.14-261209"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -323,6 +323,8 @@ from ro_core import (
     ArmorRefineSlotInput as CoreArmorRefineSlotInput,
     CoreRuntimeBundle,
     calculate_armor_set_refine_bonus as core_calculate_armor_set_refine_bonus,
+    stage17_equipment_attack_elements,
+    stage17_resolve_attack_element,
 )
 
 #介面縮放倍率設定 0.5~3倍
@@ -5276,7 +5278,7 @@ def get_total_tstat_points(level: int) -> int:
 skill_df = pd.DataFrame(columns=[#檔案不在使用硬編碼以防跳錯
     "ID","Code","Name","attack_type","Rangedamage","skill_cannon","Special_WPRange","Slv","Calculation","element","hits",
     "Critical_hit","combo","combo_element","combo_hits","Special_Calculation","combo_Special_Calculation",
-    "monster_race","skill_buff","Special_Critical_hit","decay_hits","bonus_add","bonus_step"
+    "monster_race","skill_buff","Special_Critical_hit","decay_hits","bonus_add","bonus_step","ignore_projectile_element","magic_projectile_element"
 ])
 
 # 初始化技能映射變數
@@ -5705,6 +5707,19 @@ class CSVEditor(QMainWindow):
 
         self.headers = rows[0]
         self.data = rows[1:]
+        if "ignore_projectile_element" not in self.headers:
+            if "projectile_element" in self.headers:
+                flag_index = self.headers.index("projectile_element")
+                self.headers[flag_index] = "ignore_projectile_element"
+                for row in self.data:
+                    row.extend([""] * (len(self.headers) - len(row)))
+                    row[flag_index] = "0" if row[flag_index].strip().lower() in ("1", "true") else "1"
+            else:
+                self.headers.append("ignore_projectile_element")
+        if "magic_projectile_element" not in self.headers:
+            self.headers.append("magic_projectile_element")
+        for row in self.data:
+            row.extend([""] * (len(self.headers) - len(row)))
 
         # 找出 Name 欄位索引
         try:
@@ -5746,7 +5761,7 @@ class CSVEditor(QMainWindow):
             },
             "element": {
                 "label": tr("skill_editor.field.element"),
-                "tooltip": "屬性(無=0,水=1,地=2,火=3,風=4,毒=5,聖=6,暗=7,念=8,不死=9)"
+                "tooltip": "無屬性物理技能可依武器帶入；勾選不受投擲武器影響時，忽略投擲物品屬性。"
             },
             "hits": {
                 "label": tr("skill_editor.field.hits"),
@@ -5832,8 +5847,16 @@ class CSVEditor(QMainWindow):
         }
 
 
+        self.ignore_projectile_element_checkbox = QCheckBox("不受投擲武器影響")
+        self.ignore_projectile_element_checkbox.setToolTip("勾選後忽略投擲物品屬性，改採武器屬性；未勾選時投擲物品優先，砲彈另需勾選砲彈ATK。")
+        self.field_edits["ignore_projectile_element"] = self.ignore_projectile_element_checkbox
+        self.magic_projectile_element_checkbox = QCheckBox("受投擲武器影響")
+        self.magic_projectile_element_checkbox.setToolTip("魔法技能預設保留技能屬性；勾選後採投擲物品屬性，不繼承武器屬性。")
+        self.field_edits["magic_projectile_element"] = self.magic_projectile_element_checkbox
         # 建立欄位編輯器
         for header in self.headers:
+            if header.strip().lower() in ("ignore_projectile_element", "magic_projectile_element"):
+                continue
             if header.lower() == "name":
                 continue
 
@@ -5885,7 +5908,7 @@ class CSVEditor(QMainWindow):
                 edit_field = MultiComboField(WPClass_options)
 
             # ★★★ 用勾選框 ★★★
-            elif header.lower() in ("rangedamage","half_bypass_def","half_bypass_res","skill_cannon","delayed_rangedamage"):
+            elif header.lower() in ("rangedamage","half_bypass_def","half_bypass_res","skill_cannon","delayed_rangedamage","ignore_projectile_element","magic_projectile_element"):
                 edit_field = QCheckBox()
             else:
                 edit_field = QLineEdit()
@@ -5896,10 +5919,28 @@ class CSVEditor(QMainWindow):
                     )
 
             self.field_edits[header] = edit_field
-            self.form.addRow(label_title, edit_field)
+            if header.strip().lower() == "attack_type":
+                edit_field.currentIndexChanged.connect(self._update_projectile_element_checkbox)
+            if header.strip().lower() == "element":
+                element_row = QWidget()
+                element_layout = QHBoxLayout(element_row)
+                element_layout.setContentsMargins(0, 0, 0, 0)
+                element_layout.addWidget(edit_field)
+                element_layout.addWidget(self.ignore_projectile_element_checkbox)
+                element_layout.addWidget(self.magic_projectile_element_checkbox)
+                self.form.addRow(label_title, element_row)
+            else:
+                self.form.addRow(label_title, edit_field)
 
         if self.filtered_rows:
             self.update_fields(0)
+
+    def _update_projectile_element_checkbox(self, *_):
+        attack = next((widget for header, widget in self.field_edits.items()
+                       if header.strip().lower() == "attack_type"), None)
+        magic = attack is not None and attack.currentData() == "magic"
+        self.ignore_projectile_element_checkbox.setVisible(not magic)
+        self.magic_projectile_element_checkbox.setVisible(magic)
 
     def filter_names(self, text):
         """模糊搜尋 Name"""
@@ -5985,7 +6026,7 @@ class CSVEditor(QMainWindow):
                     widget.setCurrentIndex(idx if idx >= 0 else 0)
                     continue
 
-                if isinstance(widget, QCheckBox) and key in ("rangedamage","half_bypass_def","half_bypass_res","skill_cannon","delayed_rangedamage"):
+                if isinstance(widget, QCheckBox) and key in ("rangedamage","half_bypass_def","half_bypass_res","skill_cannon","delayed_rangedamage","ignore_projectile_element","magic_projectile_element"):
                     widget.setChecked(str(value).strip() in ("1", "true", "True"))
                     continue
 
@@ -5996,6 +6037,8 @@ class CSVEditor(QMainWindow):
                     widget.setCurrentIndex(idx if idx >= 0 else 0)
                 else:
                     widget.setText(str(value))
+
+        self._update_projectile_element_checkbox()
 
 
     def save_changes(self, close_after=True):
@@ -6040,7 +6083,7 @@ class CSVEditor(QMainWindow):
                     new_value = widget.currentData()  # "magic"/"physical"
                 elif isinstance(widget, QComboBox):
                     new_value = widget.currentText()
-                elif isinstance(widget, QCheckBox) and key in ("rangedamage","half_bypass_def","half_bypass_res","skill_cannon","delayed_rangedamage"):
+                elif isinstance(widget, QCheckBox) and key in ("rangedamage","half_bypass_def","half_bypass_res","skill_cannon","delayed_rangedamage","ignore_projectile_element","magic_projectile_element"):
                     new_value = "1" if widget.isChecked() else "0"
 
                 else:
@@ -12533,6 +12576,35 @@ class ItemSearchApp(QWidget):
         except (AttributeError, TypeError, ValueError):
             return default
 
+    def _refresh_auto_attack_element(self, *, force=False):
+        if force:
+            self._attack_element_auto = True
+        box = getattr(self, "attack_element_box", None)
+        skill_box = getattr(self, "skill_box", None)
+        if box is None or skill_box is None:
+            return
+        row = skill_map_all.get(skill_box.currentData())
+        if not row:
+            return
+        if not getattr(self, "_attack_element_auto", False):
+            return
+        slots = getattr(self, "refine_inputs_ui", {})
+        def equip_name(part):
+            widget = slots.get(part, {}).get("equip")
+            return widget.text().strip() if widget is not None else ""
+        weapon, projectile, kind = stage17_equipment_attack_elements(
+            getattr(self, "parsed_items", {}), getattr(self, "equipment_data", {}),
+            equip_name("右手(武器)"), equip_name("投擲物品"))
+        element = stage17_resolve_attack_element(row, weapon_element=weapon,
+            projectile_element=projectile, projectile_type=kind)
+        index = box.findData(element)
+        if index >= 0:
+            previous = box.blockSignals(True)
+            try:
+                box.setCurrentIndex(index)
+            finally:
+                box.blockSignals(previous)
+
     def build_core_stage17_damage_request(self):
         """Build a Qt-free Stage17 request from the current Desktop snapshot.
 
@@ -12767,15 +12839,7 @@ class ItemSearchApp(QWidget):
         current_id = self.skill_box.currentData()
         if skill_id != current_id:
             data["formula_override"] = None
-            data["attack_element"] = None  # fallback to the next skill row
-            # 不沿用另一技能的攻擊屬性與自訂技能公式；依該技能資料決定。
-            raw_element = skill_map_all.get(skill_id, {}).get("element")
-            try:
-                element = int(float(raw_element))
-                if 0 <= element <= 9:
-                    data["attack_element"] = element
-            except (TypeError, ValueError, OverflowError):
-                pass
+            data["attack_element"] = None  # use this skill's automatic equipment-aware default
         if element_override is not None:
             data["attack_element"] = int(element_override)
         try:
@@ -13193,6 +13257,8 @@ class ItemSearchApp(QWidget):
         self._calc_running = True
         try:
             globals()["target_element"] = self.element_box.currentData()
+
+            self._refresh_auto_attack_element()
 
             self.display_all_effects()
             #self.display_item_info()
@@ -14083,6 +14149,7 @@ class ItemSearchApp(QWidget):
                 self.skill_formula_input.setText(_normalize_skill_formula(str(formula)))
         self._update_skill_weight_fields()
         set_combo_data(getattr(self, "attack_element_box", None), state.get("attack_element"))
+        self._attack_element_auto = bool(state.get("attack_element_auto", state.get("attack_element") is None))
 
         if getattr(self, "hp_slider", None) is not None and state.get("hp_percent") is not None:
             self.hp_slider.setValue(max(0, min(100, int(state.get("hp_percent")))))
@@ -14188,6 +14255,7 @@ class ItemSearchApp(QWidget):
             "skill_level": self._core_int_from_widget(self.skill_LV_input, 1),
             "formula_override": self.skill_formula_input.text().strip() or None,
             "attack_element": self.attack_element_box.currentData(),
+            "attack_element_auto": bool(getattr(self, "_attack_element_auto", False)),
             "hp_percent": hp_percent,
             "sp_percent": sp_percent,
             "use_logout_hpsp": bool(getattr(self, "use_logout_hpsp_checkbox", None) is not None and self.use_logout_hpsp_checkbox.isChecked()),
@@ -15785,6 +15853,9 @@ class ItemSearchApp(QWidget):
         search_row.setContentsMargins(0, 0, 0, 0)
         search_row.addWidget(self.search_input, 1)
         self.force_all_items_checkbox = QCheckBox("搜尋全部物品並強制計算")
+        self.force_all_items_checkbox.setChecked(bool(getattr(self, "load_kro_equipment_data", False)))
+        if getattr(self, "load_kro_equipment_data", False):
+            self.force_all_items_checkbox.setEnabled(False)
         self.force_all_items_checkbox.setToolTip("搜尋全部已載入物品並強制計算，略過部位、左右、寵物蛋與服飾石名稱限制。")
         self.force_all_items_checkbox.toggled.connect(self._on_force_all_items_toggled)
         search_row.addWidget(self.force_all_items_checkbox)
@@ -16291,6 +16362,7 @@ class ItemSearchApp(QWidget):
                     self.attack_element_box.blockSignals(False)
 
             # 統一走 debounce 排程，只保留最後一次計算結果。
+            self._refresh_auto_attack_element(force=True)
             self.trigger_total_effect_update()
 
         # 技能下拉選單
@@ -16343,6 +16415,7 @@ class ItemSearchApp(QWidget):
         for key in range(0, 10):
             self.attack_element_box.addItem(element_map[key], key)
         self.attack_element_box.setFixedWidth(80)
+        self.attack_element_box.activated.connect(lambda *_: setattr(self, "_attack_element_auto", False))
         add_skill_field(self.attack_element_box, "攻擊屬性")
         
         # 公式結果欄
@@ -18318,6 +18391,8 @@ class ItemSearchApp(QWidget):
             )
 
     def _force_all_items_enabled(self):
+        if getattr(self, "load_kro_equipment_data", False):
+            return True
         checkbox = getattr(self, "force_all_items_checkbox", None)
         return checkbox is not None and checkbox.isChecked()
 
