@@ -379604,10 +379604,10 @@ tbl = {
 		costume = false
 	},
 	[103309] = {
-		unidentifiedDisplayName = "四轉次上位影子附加能力箱",
+		unidentifiedDisplayName = "影子能源附加能力魔書",
 		unidentifiedResourceName = "RemodelCube",
 		unidentifiedDescriptionName = { "賦予四轉職業群影子技能附加能力的箱子。" },
-		identifiedDisplayName = "四轉次上位影子附加能力箱",
+		identifiedDisplayName = "影子能源附加能力魔書",
 		identifiedResourceName = "RemodelCube",
 		identifiedDescriptionName = { "賦予四轉職業群影子技能附加能力的箱子。", "重量：^7777770^000000" },
 		slotCount = 0,
