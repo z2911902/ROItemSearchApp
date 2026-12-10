@@ -28,6 +28,7 @@ from ro_core import (
 
 
 DATA_FILES = (
+    "equipment_slot_rules.json",
     *RUNE_FILES,
     "iteminfo_new.lua", "USER_iteminfo_new.lua",
     "EquipmentProperties.lua", "USER_EquipmentProperties.lua",

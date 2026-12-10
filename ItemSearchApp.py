@@ -1,5 +1,5 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.15-261210"
+Version = "v0.10.16-261210"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -290,6 +290,7 @@ from ro_core import (
     parse_lub_file as core_parse_lub_file,
     resolve_name_conflicts,
     iteminfo_slot_error,
+    iteminfo_search_slot_error,
     iteminfo_restriction,
     iteminfo_name_slot_error,
     iteminfo_card_target_part,
@@ -5528,6 +5529,7 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
     ]
     items.extend((filename, f"data/{filename}") for filename in (*NAVIGATION_FILES, *RUNE_FILES))
     items.extend([
+        ("equipment_slot_rules.json", "data/equipment_slot_rules.json"),
         ("USER_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
         ("USER_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
         ("skillneme.csv", "data/skillneme.csv"),
@@ -5542,7 +5544,7 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
             ("KRO_itemInfo_true.lua", "data/KRO_itemInfo_true.lua"),
             ("KRO_equipmentproperties.lua", "data/KRO_equipmentproperties.lua"),
         ])
-    return items
+    return sorted(items, key=lambda entry: entry[0] not in LOCAL_REBUILDABLE_DATA_FILES)
 
 
 # 本機來源模式的 DesktopDataLoader.fill_local_files() 能從 TWRO／GRF 重建的檔案。
@@ -18573,18 +18575,7 @@ class ItemSearchApp(QWidget):
         if target is None:
             return True
         part, field = target
-        if part == "符文石碑":
-            return bool(item.get("is_rune_monument"))
-        name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part, field)
-        if name_error is not None:
-            return not name_error
-        if field.startswith("卡片"):
-            # Card fields also hold enchants, but materials/consumables are not
-            # candidates merely because their descriptions lack card metadata.
-            kind, _parts = iteminfo_restriction(item)
-            if kind not in ("card", "enchant"):
-                return False
-        return not iteminfo_slot_error(item, part, field, strict=True)
+        return not iteminfo_search_slot_error(item, part, field)
 
     def _ensure_item_search_index(self):
         current_signature = self._item_search_source_signature_value()

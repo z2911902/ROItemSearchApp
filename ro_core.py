@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.9"
+RO_CORE_VERSION = "v0.22.13"
 
 from dataclasses import dataclass, field, replace
 import ast
@@ -47,32 +47,14 @@ import re
 from typing import Any, Iterable
 
 
-# Iteminfo is the only source of wearable/card locations. These names match
-# Desktop's existing slots; slotCount remains the number of card sockets.
-_HEAD_PARTS = frozenset(("頭上", "頭中", "頭下"))
-_ACCESSORY_PARTS = frozenset(("飾品左", "飾品右"))
-_SPECIAL_PARTS = frozenset(("符文石碑", "寵物蛋", "技能"))
-_PART_ALIASES = {
-    "鎧甲": "鎧甲", "盔甲": "鎧甲", "갑옷": "鎧甲", "아머": "鎧甲",
-    "盾牌": "左手(盾牌)", "神盾": "左手(盾牌)", "방패": "左手(盾牌)", "쉴드": "左手(盾牌)",
-    "披肩": "披肩", "斗篷": "披肩", "걸칠것": "披肩",
-    "鞋子": "鞋子", "靴子": "鞋子", "戰靴": "鞋子", "신발": "鞋子", "슈즈": "鞋子",
-    "手套": "右手(武器)", "武器": "右手(武器)", "무기": "右手(武器)",
-    "웨폰": "右手(武器)", "耳環": "飾品右", "이어링": "飾品右",
-    "墜子": "飾品左", "墬子": "飾品左", "펜던트": "飾品左",
-}
-_WEAPON_SERIES = frozenset((
-    "短劍", "劍", "單手劍", "雙手劍", "單手斧", "雙手斧", "單手矛", "雙手矛",
-    "單手槍", "雙手槍", "鈍器", "單手杖", "雙手杖", "手杖", "法杖",
-    "弓", "拳刃", "拳套", "書", "書籍", "樂器", "鞭子", "風魔手裏劍",
-    "風魔手裡劍", "風魔飛鏢", "來福槍", "左輪手槍", "霰彈槍", "散彈槍",
-    "格林機關槍", "格林機槍", "榴彈發射器", "榴彈槍", "手槍", "步槍",
-    "單手錘", "雙手錘", "單手棍", "雙手棍", "機關槍",
-    "단검", "한손검", "양손검", "한손창", "양손창", "한손도끼", "양손도끼",
-    "둔기", "한손지팡이", "양손지팡이", "지팡이", "활", "너클", "카타르",
-    "책", "악기", "채찍", "풍마수리검", "리볼버", "라이플", "샷건", "개틀링건",
-    "그레네이드런처", "검", "창", "도끼", "손톱", "권총", "풍마", "낚시대",
-))
+# Slot policy is shared by Desktop and Web; edit data/equipment_slot_rules.json.
+from equipment_slot_rules import load_equipment_slot_rules
+_SLOT_RULES = load_equipment_slot_rules()
+_HEAD_PARTS = frozenset(_SLOT_RULES["head_parts"])
+_ACCESSORY_PARTS = frozenset(_SLOT_RULES["accessory_parts"])
+_SPECIAL_PARTS = frozenset(_SLOT_RULES["special_parts"])
+_PART_ALIASES = _SLOT_RULES["part_aliases"]
+_WEAPON_SERIES = frozenset(_SLOT_RULES["weapon_series"])
 
 
 def _iteminfo_parts(value, *, headgear=False):
@@ -132,12 +114,11 @@ def _parse_iteminfo_restriction(description, costume_name=False):
         return "equipment", frozenset(("服飾斗篷",))
     if series.startswith(("服飾", "의상")):
         base = _iteminfo_parts(position)
-        mapping = {"頭上": "服飾頭上", "頭中": "服飾頭中", "頭下": "服飾頭下", "披肩": "服飾斗篷"}
+        mapping = _SLOT_RULES["costume_mapping"]
         return "equipment", frozenset(mapping[p] for p in base if p in mapping)
     if series.startswith(("影子", "쉐도우", "섀도우")):
         base = _iteminfo_parts(re.sub(r"^(?:影子|쉐도우|섀도우)", "", position).strip())
-        mapping = {"鎧甲": "影子鎧甲", "右手(武器)": "影子手套", "左手(盾牌)": "影子盾牌",
-                   "鞋子": "影子鞋子", "飾品右": "影子耳環右", "飾品左": "影子墬子左"}
+        mapping = _SLOT_RULES["shadow_mapping"]
         return "equipment", frozenset(mapping[p] for p in base if p in mapping)
     if series in ("頭具", "頭盔", "투구"):
         return "equipment", _iteminfo_parts(position)
@@ -167,32 +148,40 @@ def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
     """
     name = re.sub(r"\^[0-9a-fA-F]{6}", "", str(name or "")).strip()
     name = re.sub(r"\s*\[\d+\]\s*$", "", name).strip()
-    if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) and (part_name != "寵物蛋" or field_type != "裝備"):
-        return "寵物蛋只能放入寵物蛋裝備欄，不能作為其他部位的裝備或卡片／附魔。"
-    if part_name == "寵物蛋" and field_type == "裝備":
-        return "" if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) else "寵物蛋欄只能放入名稱含「魔物蛋」或「寵物蛋」的道具。"
-    if part_name in ("服飾頭上", "服飾頭中", "服飾頭下", "服飾斗篷") and field_type.startswith("卡片"):
-        if any(keyword in name for keyword in ("效果", "經驗", "特效", "腳印", "貪婪", "瞬間移動")):
+    if not _SLOT_RULES["enabled"]:
+        return ""
+    pet = _SLOT_RULES["pet_egg"]
+    is_pet = bool(re.search(pet["pattern"], name))
+    if pet["block_other_fields"] and is_pet and (part_name != pet["part"] or field_type != "裝備"):
+        return f"寵物蛋只能放入{pet['part']}裝備欄，不能作為其他部位的裝備或卡片／附魔。"
+    if part_name == pet["part"] and field_type == "裝備":
+        return "" if is_pet else f"{part_name}欄只能放入符合寵物蛋名稱規則的道具。"
+    costume = _SLOT_RULES["costume_cards"]
+    rule = costume["slots"].get(part_name)
+    exclusion = _SLOT_RULES["field_policies"]["cards"].get("exclude_costume_names", {})
+    if not rule and field_type.startswith("卡片") and exclusion.get("enabled", False):
+        if (name in exclusion["exact_names"] or any(
+                re.search(pattern, name, re.IGNORECASE) for pattern in exclusion["patterns"])):
+            return "服飾附魔只能放入服飾卡片／附魔欄，不能放入一般裝備的卡片欄。"
+    if rule and field_type.startswith("卡片"):
+        if (any(keyword in name for keyword in costume["keywords"])
+                or name in rule["exact_names"]
+                or re.search(rule["pattern"], name, re.IGNORECASE)):
             return ""
-        if part_name == "服飾斗篷":
-            if name == "23週年紀念":
-                return ""
-            return "" if re.search(r"[（(]\s*(?:披肩|雙重)\s*[）)]", name) else "服飾斗篷卡片欄只能放入名稱含「(披肩)」或「(雙重)」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」「瞬間移動」的道具。"
-        # Head costume slots require the parenthesized location on a stone.
-        target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下"}[part_name]
-        allowed = (target,)
-        stone = re.search(r"石\s*(?:(?:[IVXⅠ-Ⅻ]+|\d+|Lv\.?\s*\d+)\s*)?[（(]\s*(頭上|頭中|頭下|披肩|雙重)\s*[）)]\s*$", name, re.IGNORECASE)
-        targets = "或".join(f"石({location})" for location in allowed)
-        return "" if stone and stone[1] in allowed else f"{part_name}卡片欄只能放入名稱標示「{targets}」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」「瞬間移動」的道具。"
+        keywords = '、'.join(costume["keywords"])
+        return f"{part_name}卡片欄只能放入名稱標示「{rule['label']}」的道具、指定例外，或名稱含「{keywords}」的道具。"
+
     return None
 
 
 def iteminfo_card_target_part(part_name, equipped_item=None):
     """A left-hand weapon uses the same card targets as a right-hand weapon."""
-    if part_name == "左手(盾牌)" and equipped_item:
+    if equipped_item:
         kind, allowed = iteminfo_restriction(equipped_item)
-        if kind == "equipment" and "右手(武器)" in allowed:
-            return "右手(武器)"
+        for rule in _SLOT_RULES["card_target_overrides"]:
+            if part_name == rule["part"] and kind == "equipment" and rule["equipped_allowed_part"] in allowed:
+                return rule["target"]
+
     return part_name
 
 
@@ -205,17 +194,23 @@ def iteminfo_slot_error(item, part_name, field_type="裝備", *, strict=False, e
         return ""
     kind, allowed = iteminfo_restriction(item)
     is_card_field = field_type.startswith("卡片")
-    if not is_card_field and kind == "card":
-        return "卡片只能插入卡片欄位，不能作為裝備。"
-    if is_card_field and kind == "equipment":
-        return "裝備不能插入卡片欄位。"
+    policy = _SLOT_RULES["field_policies"]["cards" if is_card_field else "equipment"]
+    if kind in policy["reject_kinds"]:
+        return "裝備不能插入卡片欄位。" if is_card_field else "卡片或附魔不能作為裝備。"
+    if is_card_field and not policy["check_location"]:
+        return "" if kind != "unknown" or policy["allow_unknown"] else "無法辨識此道具類型。"
     if kind == "enchant":
         return "" if is_card_field else "附魔不能作為裝備。"
     if kind == "unknown":
-        return "無法從 iteminfo 辨識此道具的裝備部位。" if strict and not is_card_field else ""
+        return "無法從 iteminfo 辨識此道具的裝備部位。" if (strict and not is_card_field) or not policy["allow_unknown"] else ""
+    if not policy["check_location"]:
+        return ""
     if not allowed:
+        if is_card_field and policy.get("allow_missing_location", False):
+            return ""
         return "無法從 iteminfo 辨識此道具的可用部位。"
-    if not is_card_field and part_name == "左手(盾牌)" and "右手(武器)" in allowed:
+    if not is_card_field and any(part_name == rule["part"] and rule["allowed_part"] in allowed
+                                 for rule in _SLOT_RULES["equipment_location_overrides"]):
         return ""
     target_part = iteminfo_card_target_part(part_name, equipped_item) if is_card_field else part_name
     if target_part not in allowed:
@@ -223,6 +218,20 @@ def iteminfo_slot_error(item, part_name, field_type="裝備", *, strict=False, e
         context = "（目前左手裝備為武器，需使用武器卡片）" if target_part != part_name else ""
         return f"此道具只能{action}於「{'、'.join(sorted(allowed))}」，不能套用至「{part_name}」{context}。"
     return ""
+
+
+def iteminfo_search_slot_error(item, part_name, field_type="裝備", *, equipped_item=None):
+    if not _SLOT_RULES["enabled"]:
+        return ""
+    flag = _SLOT_RULES["search"]["special_item_flags"].get(part_name)
+    if flag:
+        return "" if item.get(flag) else f"{part_name}欄只能放入對應類型的物品。"
+    policy = _SLOT_RULES["field_policies"]["cards" if field_type.startswith("卡片") else "equipment"]
+    kinds = policy.get("search_allowed_kinds")
+    if kinds and iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type) is None:
+        if iteminfo_restriction(item)[0] not in kinds:
+            return "此類型不能放入此欄位。"
+    return iteminfo_slot_error(item, part_name, field_type, strict=True, equipped_item=equipped_item)
 
 
 # =========================================================
@@ -3329,7 +3338,7 @@ def validate_iteminfo_equipment_request(request, parsed_items):
     Legacy/custom entries with no location metadata keep their existing behavior.
     New interactive equipment selections use strict=True instead.
     """
-    if request.ignore_slot_restrictions:
+    if request.ignore_slot_restrictions and _SLOT_RULES["bypass"]["force_calculation"]:
         return
     by_name = defaultdict(list)
     for item in parsed_items.values():
@@ -3425,7 +3434,7 @@ def calculate_equipment_effects(
         name_index[item.get("name", "")].append(item_id)
     data = replace(data, item_name_index=name_index)
 
-    if not data.include_kro:
+    if not (data.include_kro and _SLOT_RULES["bypass"]["kro"]):
         validate_iteminfo_equipment_request(request, data.parsed_items)
 
     context = context or CalculationContext()
@@ -11047,28 +11056,19 @@ def stage21_search_equipment_items(
         )
 
         # 完整保留 Desktop 行為：只接受 equipment_data 內的 ID。
-        if not ignore_slot_restrictions and block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
+        if _SLOT_RULES["search"]["require_effect_data"] and not ignore_slot_restrictions and block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
             continue
 
         if not isinstance(item, dict):
             continue
 
         slot_error = ""
-        if not ignore_slot_restrictions and part_name == "符文石碑" and not item.get("is_rune_monument"):
-            slot_error = "符文石碑欄只能放入符文石碑。"
 
         # No scope means the central Web search keeps its full result set.
         # Apply slot rules before pagination so valid results are not hidden
         # behind the first page of items for a different slot.
-        if not ignore_slot_restrictions and part_name and part_name not in ("符文石碑", "技能"):
-            name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type)
-            if name_error is not None:
-                slot_error = name_error
-            else:
-                if str(field_type).startswith("卡片") and iteminfo_restriction(item)[0] not in ("card", "enchant"):
-                    slot_error = "卡片欄只能放入卡片或附魔。"
-                else:
-                    slot_error = iteminfo_slot_error(item, part_name, field_type, strict=True, equipped_item=equipped_item)
+        if not ignore_slot_restrictions and part_name:
+            slot_error = iteminfo_search_slot_error(item, part_name, field_type, equipped_item=equipped_item)
         if slot_error and not include_restricted:
             continue
 
