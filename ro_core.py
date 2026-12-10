@@ -35,9 +35,9 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.8"
+RO_CORE_VERSION = "v0.22.9"
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import ast
 from collections import defaultdict
 from functools import lru_cache
@@ -3156,13 +3156,20 @@ class EquipmentCalculationData:
     stat_name_sets: dict[str, list[str]] = field(default_factory=dict)
     include_kro: bool = False
 
+    # Populated on a request-local copy, never cached on the shared runtime data.
+    item_name_index: dict[str, list[int]] | None = field(default=None, repr=False)
+
 
 def _iter_item_ids_by_name(
     parsed_items: dict[int, dict[str, Any]],
     name: str,
+    name_index: dict[str, list[int]] | None = None,
 ):
     """依舊版 Desktop 相同的插入順序逐一產生所有符合的 ID。"""
     if not name:
+        return
+    if name_index is not None:
+        yield from name_index.get(name, ())
         return
     for item_id, item in parsed_items.items():
         if item.get("name") == name:
@@ -3358,7 +3365,7 @@ def _prepare_equipment_context(request, data, context):
     for slot in request.slots:
         context.slot_grades[slot.slot_id] = slot.grade
         context.slot_item_id_map[slot.slot_id] = 0
-        for item_id in _iter_item_ids_by_name(data.parsed_items, slot.equip_name):
+        for item_id in _iter_item_ids_by_name(data.parsed_items, slot.equip_name, data.item_name_index):
             block = data.equipment_data.get(item_id, "")
             context.slot_item_id_map[slot.slot_id] = item_id
             kind = re.search(r'Type\s*=\s*"([^"]+)"', block)
@@ -3411,6 +3418,13 @@ def calculate_equipment_effects(
     if not isinstance(data, EquipmentCalculationData):
         raise TypeError("data 必須是 EquipmentCalculationData")
 
+    # Equipment, cards and combos look up the same names repeatedly. Build once
+    # per request, preserving duplicate-name IDs and their original order.
+    name_index = defaultdict(list)
+    for item_id, item in data.parsed_items.items():
+        name_index[item.get("name", "")].append(item_id)
+    data = replace(data, item_name_index=name_index)
+
     if not data.include_kro:
         validate_iteminfo_equipment_request(request, data.parsed_items)
 
@@ -3457,7 +3471,7 @@ def calculate_equipment_effects(
     prepass_seen: set[tuple[int, int]] = set()
     for slot in request.slots:
         for name in [slot.equip_name, *slot.cards]:
-            for item_id in _iter_item_ids_by_name(data.parsed_items, name):
+            for item_id in _iter_item_ids_by_name(data.parsed_items, name, data.item_name_index):
                 marker = (slot.slot_id, item_id)
                 if marker in prepass_seen:
                     continue
@@ -3486,7 +3500,7 @@ def calculate_equipment_effects(
     for slot in request.slots:
         if slot.equip_name:
             source = f"{slot.part_name}：{slot.equip_name}"
-            for item_id in _iter_item_ids_by_name(data.parsed_items, slot.equip_name):
+            for item_id in _iter_item_ids_by_name(data.parsed_items, slot.equip_name, data.item_name_index):
                 if item_id not in data.equipment_data:
                     continue
                 context.slot_item_id_map[slot.slot_id] = item_id
@@ -3506,7 +3520,7 @@ def calculate_equipment_effects(
             if not card_name:
                 continue
             source = f"{slot.part_name}：{card_name}"
-            for item_id in _iter_item_ids_by_name(data.parsed_items, card_name):
+            for item_id in _iter_item_ids_by_name(data.parsed_items, card_name, data.item_name_index):
                 if item_id not in data.equipment_data:
                     continue
                 legacy_grade = slot.grade
@@ -3538,10 +3552,10 @@ def calculate_equipment_effects(
     equipped_ids: set[int] = set()
     for slot in request.slots:
         if slot.equip_name:
-            equipped_ids.update(_iter_item_ids_by_name(data.parsed_items, slot.equip_name))
+            equipped_ids.update(_iter_item_ids_by_name(data.parsed_items, slot.equip_name, data.item_name_index))
         for card_name in slot.cards:
             if card_name:
-                equipped_ids.update(_iter_item_ids_by_name(data.parsed_items, card_name))
+                equipped_ids.update(_iter_item_ids_by_name(data.parsed_items, card_name, data.item_name_index))
 
     grade_map = {slot.slot_id: slot.grade for slot in request.slots}
     # A combo executes at the slot of an item referencing it. Resolve a stable
@@ -3550,7 +3564,7 @@ def calculate_equipment_effects(
     ordered_slots = sorted(request.slots, key=lambda slot: (slot.slot_id != 4, slot.slot_id))
     for slot in ordered_slots:
         for name in [slot.equip_name, *slot.cards]:
-            for item_id in _iter_item_ids_by_name(data.parsed_items, name):
+            for item_id in _iter_item_ids_by_name(data.parsed_items, name, data.item_name_index):
                 item_slots.setdefault(item_id, slot.slot_id)
 
     for item_id in sorted(equipped_ids, key=lambda value: (item_slots.get(value) != 4, value)):
@@ -3830,7 +3844,7 @@ def precompute_base_equipment_stats(
         if not equip_name:
             continue
 
-        for item_id in _iter_item_ids_by_name(data.parsed_items, equip_name):
+        for item_id in _iter_item_ids_by_name(data.parsed_items, equip_name, data.item_name_index):
             block_text = data.equipment_data.get(item_id)
             if not block_text:
                 continue

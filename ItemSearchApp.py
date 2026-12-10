@@ -1,9 +1,10 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.14-261209"
+Version = "v0.10.15-261210"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
 import csv
+import copy
 import hashlib
 import importlib.util
 import json
@@ -809,6 +810,29 @@ def get_program_update_downloads(version):
         raise ValueError("GitHub 安裝包下載網址無效。")
     return {"version": version, "sha256": digest.split(":", 1)[1],
             "urls": [official, "https://download.githubcdn.com/?url=" + official]}
+
+
+class EquipmentCalculationWorker(QThread):
+    """Evaluate a Qt-free snapshot without sharing mutable Desktop state."""
+
+    def __init__(self, request, data, context, dependencies, revision, parent=None):
+        super().__init__(parent)
+        self.request = request
+        self.data = data
+        self.context = context
+        self.dependencies = dependencies
+        self.revision = revision
+        self.result = None
+        self.error = None
+
+    def run(self):
+        try:
+            self.result = core_calculate_equipment_effects(
+                self.request, self.data, context=self.context,
+                dependencies=self.dependencies,
+            )
+        except Exception as exc:
+            self.error = str(exc).strip() or type(exc).__name__
 
 
 class ProgramUpdateMetadataWorker(QThread):
@@ -2472,6 +2496,7 @@ class MultiSkillRotationWidget(QWidget):
             self.status.setText('⚠ 主程式資料尚未載入完成。')
             return
         if (getattr(self.host, '_calc_running', False) or
+                getattr(self.host, '_equipment_worker', None) is not None or
                 (getattr(self.host, '_calc_timer', None) is not None and self.host._calc_timer.isActive())):
             self.status.setText('主程式正在更新裝備／增減傷，完成後會自動重新計算。')
             return
@@ -8701,7 +8726,8 @@ class ItemSearchApp(QWidget):
         context.include_job_bonus = self._include_job_stat_bonus()
         return context
     
-    def replace_custom_calc_content(self, *_args, render_output=True, force_recalc=False):
+    def replace_custom_calc_content(self, *_args, render_output=True, force_recalc=False,
+                                  prepare_status_only=False):
         # 特殊 CheckBox 狀態
         special_state = "|".join(
             f"{key}:{checkbox.isChecked()}"
@@ -8849,6 +8875,10 @@ class ItemSearchApp(QWidget):
         globals()["HPRegenPercent"] = sum(val for val, _ in effect_dict.get(("HP自然恢復%", "%"), []))
         globals()["SPRegenPercent"] = sum(val for val, _ in effect_dict.get(("SP自然恢復%", "%"), []))
 
+        # The preliminary pass only supplies stats and HP/SP bonuses to the
+        # status display. Damage formulas and presentation run once, afterwards.
+        if prepare_status_only:
+            return
 
         #print(f"hp:{HP} hp%:{HPPercent}sp:{SP} sp%:{SPPercent} h恢復{HPRegenPercent}s恢復 {SPRegenPercent}")
         #呼叫處理物理,魔法增傷,無視防禦 例:(對"小型"敵人的魔法傷害 +5%)
@@ -13042,6 +13072,18 @@ class ItemSearchApp(QWidget):
             ignore_slot_restrictions=self._force_all_items_enabled(),
         )
 
+    def _equipment_calculation_data(self):
+        # Read shared game tables only; per-calculation mutable state lives in context.
+        with open(os.path.join("data", "skillbuff.lua"), "r", encoding="utf-8") as handle:
+            skillbuff_text = handle.read()
+        return EquipmentCalculationData(
+            parsed_items=self.parsed_items, equipment_data=self.equipment_data,
+            job_dict=job_dict, stat_name_sets=stat_name_sets,
+            skill_entries=all_skill_entries, skillbuff_text=skillbuff_text,
+            skill_map=skill_map, unit_map=unit_map, size_map=size_map,
+            effect_map=effect_map, custom_sort_orders=custom_sort_orders,
+        )
+
     def display_all_effects(self):
         '''
         顯示所有部位的效果
@@ -13104,31 +13146,31 @@ class ItemSearchApp(QWidget):
         core_context = self._configure_calculation_context(build_desktop_calculation_context())
         core_dependencies = build_desktop_core_dependencies()
 
-        skillbuff_path = os.path.join("data", "skillbuff.lua")
-
-        with open(skillbuff_path, "r", encoding="utf-8") as f:
-            core_skillbuff_text = f.read()
-
-
-        core_data = EquipmentCalculationData(
-            parsed_items=self.parsed_items,
-            equipment_data=self.equipment_data,
-            job_dict=job_dict,
-            stat_name_sets=stat_name_sets,
-            skill_entries=all_skill_entries,
-            skillbuff_text=core_skillbuff_text,
-            skill_map=skill_map,
-            unit_map=unit_map,
-            size_map=size_map,
-            effect_map=effect_map,
-            custom_sort_orders=custom_sort_orders,
-        )
-        core_result = core_calculate_equipment_effects(
-            self.last_core_effect_request,
-            core_data,
-            context=core_context,
-            dependencies=core_dependencies,
-        )
+        prepared = getattr(self, "_ready_equipment_calculation", None)
+        self._ready_equipment_calculation = None
+        if prepared is not None and prepared.request == self.last_core_effect_request:
+            core_context = prepared.context
+            core_result = prepared.result
+            # Publish the isolated worker's maps only after accepting its result.
+            for target, source in (
+                (enabled_skill_levels, core_context.enabled_skill_levels),
+                (Use_skill_levels, core_context.used_skill_levels),
+                (global_weapon_level_map, core_context.weapon_level_map),
+                (global_armor_level_map, core_context.armor_level_map),
+                (global_weapon_type_map, core_context.weapon_type_map),
+                (global_armor_weapon_map, core_context.armor_weapon_map),
+                (global_weapon_atk_map, core_context.weapon_atk_map),
+                (global_weapon_matk_map, core_context.weapon_matk_map),
+                (slot_item_id_map, core_context.slot_item_id_map),
+            ):
+                target.clear()
+                target.update(source)
+            function_defs.update(prepared.dependencies.function_defs)
+        else:
+            core_result = core_calculate_equipment_effects(
+                self.last_core_effect_request, self._equipment_calculation_data(),
+                context=core_context, dependencies=core_dependencies,
+            )
         self.last_core_effect_result = core_result
         self._sync_core_precompute_context_to_desktop(core_context)
         # Core request 的 hide_physical / hide_magical 固定為 False，
@@ -13192,9 +13234,11 @@ class ItemSearchApp(QWidget):
         weapon_class = global_weapon_type_map.get(4, 0)
         #print(f"weapon_class:{weapon_class}")
         if weapon_class in STAGE21_BLOCK_LEFT_WEAPON_TYPES:                        
+            previous = self.build_core_equipment_effect_request()
             self.set_part_visible("左手(盾牌)", False)
-            self.clear_global_state()
-            self.display_all_effects()
+            if previous != self.build_core_equipment_effect_request():
+                self.clear_global_state()
+                self.display_all_effects()
             #self.display_all_effects()
         else:
             self.set_part_visible("左手(盾牌)", True)
@@ -13237,11 +13281,73 @@ class ItemSearchApp(QWidget):
         if getattr(self, "_calc_running", False):
             return
 
+        self._calculation_revision = getattr(self, "_calculation_revision", 0) + 1
+        self._background_calculation_pending = True
         if hasattr(self, "calc_status_label"):
             self.calc_status_label.setText("● 正在更新計算結果…")
 
         # 重新 start = debounce；短時間有多個 signal 時，只算最後一次。
         self._calc_timer.start()
+
+    def _start_background_equipment_update(self):
+        if (not getattr(self, "_workspace_startup_ready", False)
+                or not hasattr(self, "equipment_data")):
+            return
+        if getattr(self, "_equipment_worker", None) is not None:
+            # Keep just one pending update while the current snapshot is evaluated.
+            return
+        try:
+            self._sync_rune_grade_limit()
+            request = self.build_core_equipment_effect_request()
+            context = copy.deepcopy(self._configure_calculation_context(
+                build_desktop_calculation_context()))
+            context.variables["target_element"] = self.element_box.currentData()
+            dependencies = build_desktop_core_dependencies()
+            dependencies = CoreDependencies(
+                values=dependencies.values,
+                function_defs=copy.deepcopy(dependencies.function_defs),
+            )
+            worker = EquipmentCalculationWorker(
+                request, self._equipment_calculation_data(), context, dependencies,
+                getattr(self, "_calculation_revision", 0), self,
+            )
+            self._equipment_worker = worker
+            self._background_calculation_pending = False
+            worker.finished.connect(self._finish_background_equipment_update)
+            worker.start()
+        except Exception as exc:
+            self._show_background_calculation_error(str(exc) or type(exc).__name__)
+
+    def _show_background_calculation_error(self, reason):
+        self._pending_save_compare_base = False
+        if hasattr(self, "calc_status_label"):
+            self.calc_status_label.setText("⚠ 計算失敗")
+            self.calc_status_label.set_error_message(reason)
+
+    def _finish_background_equipment_update(self):
+        worker = self._equipment_worker
+        self._equipment_worker = None
+        worker.deleteLater()
+        if getattr(self, "_waiting_for_update_cancel", False):
+            return
+        if worker.revision != getattr(self, "_calculation_revision", 0):
+            if getattr(self, "_background_calculation_pending", False):
+                self._calc_timer.start()
+            return
+        if worker.error is not None:
+            self._show_background_calculation_error(worker.error)
+            return
+        try:
+            # Also detect edits that have not emitted editingFinished yet.
+            if worker.request != self.build_core_equipment_effect_request():
+                self.trigger_total_effect_update()
+                return
+            self._ready_equipment_calculation = worker
+            self._perform_total_effect_update()
+        except Exception as exc:
+            self._show_background_calculation_error(str(exc) or type(exc).__name__)
+        finally:
+            self._ready_equipment_calculation = None
 
 
     def _perform_total_effect_update(self):
@@ -13253,6 +13359,9 @@ class ItemSearchApp(QWidget):
         if getattr(self, "_calc_running", False):
             return
 
+        # Explicit synchronous callers (startup, PNG export) supersede background work.
+        self._calculation_revision = getattr(self, "_calculation_revision", 0) + 1
+        self._background_calculation_pending = False
         self._sync_rune_grade_limit()
         self._calc_running = True
         try:
@@ -13264,10 +13373,11 @@ class ItemSearchApp(QWidget):
             #self.display_item_info()
             self.weapon_type_ui_control()
 
-            # 第一輪：需要先算出 HP/SP 等後續資料，但完全不更新結果 UI。
+            # 先準備 HP/SP 所需數值，省去原本第一輪完整傷害計算。
             self.replace_custom_calc_content(
                 render_output=False,
                 force_recalc=True,
+                prepare_status_only=True,
             )
 
             self.update_dex_int_half_note()
@@ -13526,7 +13636,8 @@ class ItemSearchApp(QWidget):
 
     def closeEvent(self, event):
         download = getattr(self, "_program_update_download_window", None)
-        update_tasks = [getattr(self, "_program_update_metadata_worker", None),
+        update_tasks = [getattr(self, "_equipment_worker", None),
+                        getattr(self, "_program_update_metadata_worker", None),
                         download.worker if download is not None else None]
         for task in update_tasks:
             if task is not None and task.isRunning():
@@ -16067,7 +16178,7 @@ class ItemSearchApp(QWidget):
         self._calc_timer = QTimer(self)
         self._calc_timer.setSingleShot(True)
         self._calc_timer.setInterval(80)
-        self._calc_timer.timeout.connect(self._perform_total_effect_update)
+        self._calc_timer.timeout.connect(self._start_background_equipment_update)
 
 
         # ===== 裝備原始內容 =====
@@ -18534,7 +18645,7 @@ class ItemSearchApp(QWidget):
             self.update_translate_description_button()
         return True
 
-    def update_combobox(self, initial=False, preferred_item_id=None, *, refresh_total_effects=True):
+    def update_combobox(self, initial=False, preferred_item_id=None, *, refresh_total_effects=False):
         """使用預建索引搜尋，並整批更新 QComboBox，避免逐字輸入造成 UI 卡頓。
 
         preferred_item_id 用於程式主動定位某件裝備時，確保搜尋結果完成後
@@ -18635,7 +18746,7 @@ class ItemSearchApp(QWidget):
         refine_override=None,
         grade_override=None,
         *,
-        refresh_total_effects=True,
+        refresh_total_effects=False,
         item_id=None,
     ):
         '''

@@ -235,6 +235,11 @@ __marimo__/
 /ico/ROItemSearchApp.svg
 /docs
 
+# Keep the desktop calculation concurrency regression in version control.
+!/tests/
+/tests/*
+!/tests/test_desktop_calculation_responsiveness.py
+
 # Keep project build/deployment entry points under version control.
 !/tools/*.bat
 !/tools/*.spec
@@ -257,3 +262,4 @@ __marimo__/
 /docs/*
 !/docs/anonymous-chat.md
 /docs
+/tests
