@@ -172,18 +172,18 @@ def iteminfo_name_slot_error(name, part_name, field_type="裝備"):
     if part_name == "寵物蛋" and field_type == "裝備":
         return "" if re.search(r"(?:魔物|寵物)(?:之)?蛋", name) else "寵物蛋欄只能放入名稱含「魔物蛋」或「寵物蛋」的道具。"
     if part_name in ("服飾頭上", "服飾頭中", "服飾頭下", "服飾斗篷") and field_type.startswith("卡片"):
-        if any(keyword in name for keyword in ("效果", "經驗", "特效", "腳印", "貪婪")):
+        if any(keyword in name for keyword in ("效果", "經驗", "特效", "腳印", "貪婪", "瞬間移動")):
             return ""
         if part_name == "服飾斗篷":
             if name == "23週年紀念":
                 return ""
-            return "" if re.search(r"[（(]\s*(?:披肩|雙重)\s*[）)]", name) else "服飾斗篷卡片欄只能放入名稱含「(披肩)」或「(雙重)」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」的道具。"
+            return "" if re.search(r"[（(]\s*(?:披肩|雙重)\s*[）)]", name) else "服飾斗篷卡片欄只能放入名稱含「(披肩)」或「(雙重)」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」「瞬間移動」的道具。"
         # Head costume slots require the parenthesized location on a stone.
         target = {"服飾頭上": "頭上", "服飾頭中": "頭中", "服飾頭下": "頭下"}[part_name]
         allowed = (target,)
         stone = re.search(r"石\s*(?:(?:[IVXⅠ-Ⅻ]+|\d+|Lv\.?\s*\d+)\s*)?[（(]\s*(頭上|頭中|頭下|披肩|雙重)\s*[）)]\s*$", name, re.IGNORECASE)
         targets = "或".join(f"石({location})" for location in allowed)
-        return "" if stone and stone[1] in allowed else f"{part_name}卡片欄只能放入名稱標示「{targets}」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」的道具。"
+        return "" if stone and stone[1] in allowed else f"{part_name}卡片欄只能放入名稱標示「{targets}」的道具，或名稱含「效果」「經驗」「特效」「腳印」「貪婪」「瞬間移動」的道具。"
     return None
 
 
