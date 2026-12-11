@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.13"
+RO_CORE_VERSION = "v0.22.14"
 
 from dataclasses import dataclass, field, replace
 import ast
@@ -11056,7 +11056,7 @@ def stage21_search_equipment_items(
         )
 
         # 完整保留 Desktop 行為：只接受 equipment_data 內的 ID。
-        if _SLOT_RULES["search"]["require_effect_data"] and not ignore_slot_restrictions and block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
+        if _SLOT_RULES["search"]["require_effect_data"] and block is None and not (isinstance(item, dict) and item.get("is_rune_monument")):
             continue
 
         if not isinstance(item, dict):

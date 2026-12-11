@@ -1,4 +1,11 @@
 {
+  "_comment": [
+    "本檔控制桌面與 Web API 的裝備／卡片部位規則，修改後須重新啟動程式或 API。",
+    "JSON 不支援 // 或 /* */；請使用 _comment 欄位寫註解，這些說明不參與規則判斷。",
+    "只修改規則值，不要在 part_aliases、costume_mapping、shadow_mapping、slots、special_item_flags 對照表內新增 _comment，避免被當成部位。",
+    "過濾順序：寵物蛋與服飾名稱規則 → 一般欄位禁止類型 → 部位／左右檢查；搜尋仍要求物品效果資料。",
+    "patterns 用於排除，pattern 用於服飾欄允許；exact_names 的意義取決於所在區塊：服飾 slots 為允許，一般卡片 exclude_costume_names 為排除。"
+  ],
   "schema_version": 1,
   "enabled": true,
   "head_parts": [
@@ -117,7 +124,8 @@
   "pet_egg": {
     "part": "寵物蛋",
     "pattern": "(?:魔物|寵物)(?:之)?蛋",
-    "block_other_fields": true
+    "block_other_fields": true,
+    "_comment": "pattern 為寵物蛋名稱規則；block_other_fields=true 時，寵物蛋只允許放入 part 指定的裝備欄。"
   },
   "costume_cards": {
     "keywords": [
@@ -126,32 +134,42 @@
       "特效",
       "腳印",
       "貪婪",
-      "瞬間移動"
+      "瞬間移動",
+      "ASPD"
     ],
     "slots": {
       "服飾頭上": {
         "pattern": "石\\s*(?:(?:[IVXⅠ-Ⅻ]+|\\d+|Lv\\.?\\s*\\d+)\\s*)?[（(]\\s*頭上\\s*[）)]\\s*$",
         "exact_names": [],
-        "label": "石(頭上)"
+        "label": "石(頭上)",
+        "_comment": "允許條件採 OR：全服飾 keywords、此欄 pattern、此欄 exact_names，任一符合即允許。新增指定道具時在 exact_names 陣列加入完整名稱。"
       },
       "服飾頭中": {
         "pattern": "石\\s*(?:(?:[IVXⅠ-Ⅻ]+|\\d+|Lv\\.?\\s*\\d+)\\s*)?[（(]\\s*頭中\\s*[）)]\\s*$",
         "exact_names": [],
-        "label": "石(頭中)"
+        "label": "石(頭中)",
+        "_comment": "允許條件採 OR：全服飾 keywords、此欄 pattern、此欄 exact_names，任一符合即允許。新增指定道具時在 exact_names 陣列加入完整名稱。"
       },
       "服飾頭下": {
         "pattern": "石\\s*(?:(?:[IVXⅠ-Ⅻ]+|\\d+|Lv\\.?\\s*\\d+)\\s*)?[（(]\\s*頭下\\s*[）)]\\s*$",
         "exact_names": [],
-        "label": "石(頭下)"
+        "label": "石(頭下)",
+        "_comment": "允許條件採 OR：全服飾 keywords、此欄 pattern、此欄 exact_names，任一符合即允許。新增指定道具時在 exact_names 陣列加入完整名稱。"
       },
       "服飾斗篷": {
         "pattern": "[（(]\\s*(?:披肩|雙重)\\s*[）)]",
         "exact_names": [
           "23週年紀念"
         ],
-        "label": "(披肩)或(雙重)"
+        "label": "(披肩)或(雙重)",
+        "_comment": "允許條件採 OR：全服飾 keywords、此欄 pattern、此欄 exact_names，任一符合即允許。新增指定道具時在 exact_names 陣列加入完整名稱。"
       }
-    }
+    },
+    "_comment": [
+      "keywords：名稱包含任一文字即允許，例如新增「瞬間移動」。",
+      "slots：每個服飾欄獨立設定；pattern 命中或 exact_names 完全相符即可允許，label 只用於錯誤提示。",
+      "名稱會先移除 RO 色碼與尾端洞數；正規表示式不分英文字母大小寫。"
+    ]
   },
   "costume_mapping": {
     "頭上": "服飾頭上",
@@ -171,7 +189,8 @@
     {
       "part": "左手(盾牌)",
       "equipped_allowed_part": "右手(武器)",
-      "target": "右手(武器)"
+      "target": "右手(武器)",
+      "_comment": "part 欄目前裝備允許 equipped_allowed_part 時，插卡改以 target 作為部位檢查目標。"
     }
   ],
   "field_policies": {
@@ -181,7 +200,12 @@
         "enchant"
       ],
       "check_location": true,
-      "allow_unknown": true
+      "allow_unknown": true,
+      "_comment": [
+        "reject_kinds：禁止類型。equipment=裝備，card=卡片，enchant=附魔，unknown=未辨識。",
+        "check_location=true：有標示部位的項目需符合部位與左右；false：不檢查部位。",
+        "allow_unknown=true：允許未辨識類型（裝備搜尋仍採嚴格驗證）。"
+      ]
     },
     "cards": {
       "reject_kinds": [
@@ -198,27 +222,48 @@
       "exclude_costume_names": {
         "enabled": true,
         "patterns": [
-          "石\\s*(?:(?:[IVXⅠ-Ⅻ]+|\\d+|Lv\\.?\\s*\\d+)\\s*)?[（(]\\s*(?:頭上|頭中|頭下|披肩|雙重)\\s*[）)]\\s*$",
+          "石\\s*(?:(?:[IVXⅠ-Ⅻ]+|\\d+|Lv\\.?\\s*\\d+)\\s*)?[（(]\\s*(?:頭上|頭中|頭下|披肩|雙重ASPD)\\s*[）)]\\s*$",
           "[（(]\\s*(?:披肩|雙重)\\s*[）)]"
         ],
-        "exact_names": ["23週年紀念"]
-      }
+        "exact_names": [
+          "23週年紀念"
+        ],
+        "_comment": [
+          "一般裝備卡片欄的服飾附魔排除規則；enabled=false 可關閉。",
+          "patterns：名稱符合任一正規表示式即排除。exact_names：完整名稱相符即排除。",
+          "例如排除名稱內任意位置的「(雙重)」：使用正規表示式 [（(]雙重[）)]。",
+          "(?:頭上|頭中|頭下) 代表三者任一；新增選項須用 | 分隔，例如 (?:頭上|頭中|頭下|ASPD)。",
+          "石 後接 [（(]頭上[）)] 可匹配 石(頭上) 及 石（頭上）；若只要字面文字，不要誤用正規表示式符號。",
+          "正規表示式的反斜線在 JSON 字串內須寫兩次，例如 \\s* 表示任意空白、\\d+ 表示一個以上數字；$ 表示名稱結尾。"
+        ]
+      },
+      "_comment": [
+        "reject_kinds：禁止類型。equipment=裝備，card=卡片，enchant=附魔，unknown=未辨識。",
+        "check_location=true：有標示部位的項目需符合部位與左右；false：不檢查部位。",
+        "allow_unknown=true：允許未辨識類型（裝備搜尋仍採嚴格驗證）。",
+        "search_allowed_kinds：搜尋允許的類型。保留 unknown 才能顯示未標示部位的附加項目。",
+        "allow_missing_location=true：卡片沒有可辨識部位時允許；有部位仍依 check_location 檢查。",
+        "服飾欄先套用 costume_cards，不受這裡的未標示部位放行規則影響。"
+      ]
     }
   },
   "equipment_location_overrides": [
     {
       "part": "左手(盾牌)",
-      "allowed_part": "右手(武器)"
+      "allowed_part": "右手(武器)",
+      "_comment": "裝備放入 part 欄時，若其適用部位包含 allowed_part，也允許裝備。"
     }
   ],
   "search": {
     "require_effect_data": true,
     "special_item_flags": {
       "符文石碑": "is_rune_monument"
-    }
+    },
+    "_comment": "require_effect_data=true：一般搜尋仍須有物品效果；special_item_flags 是特殊欄位與物品旗標對照。"
   },
   "bypass": {
     "force_calculation": true,
-    "kro": true
+    "kro": true,
+    "_comment": "force_calculation／kro 為核心計算是否允許該模式略過限制；一般搜尋的限制規則仍依目前模式控制。"
   }
 }

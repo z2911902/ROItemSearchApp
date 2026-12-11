@@ -1,5 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
-Version = "v0.10.16-261210"
+# 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
+Version = "v0.10.17-261211"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -18543,7 +18544,7 @@ class ItemSearchApp(QWidget):
         equipment_data = getattr(self, "equipment_data", {}) or {}
 
         self._item_search_index = build_item_search_index(parsed_items, equipment_data)
-        self._all_item_search_index = build_item_search_index(parsed_items, parsed_items)
+        self._all_item_search_index = self._item_search_index
         self._item_search_index_signature = self._item_search_source_signature_value()
         self._all_item_search_index_signature = self._item_search_index_signature
         self._last_item_search_text = None
@@ -18587,7 +18588,7 @@ class ItemSearchApp(QWidget):
         if (self._force_all_items_enabled()
                 and getattr(self, "_all_item_search_index_signature", None) != current_signature):
             parsed_items = getattr(self, "parsed_items", {}) or {}
-            self._all_item_search_index = build_item_search_index(parsed_items, parsed_items)
+            self._all_item_search_index = self._item_search_index
             self._all_item_search_index_signature = current_signature
 
     def _select_item_in_search_by_name(self, item_name):

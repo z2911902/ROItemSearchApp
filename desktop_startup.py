@@ -266,8 +266,13 @@ class DesktopDataLoader:
         if suffix == ".py":
             compile(text, filename, "exec")
         elif suffix == ".json":
+            if filename.casefold() == "equipment_slot_rules.json":
+                from equipment_slot_rules import load_equipment_slot_rules
+                load_equipment_slot_rules(path)
+                return
             data = json.loads(text)
-            if not isinstance(data, dict) or not isinstance(data.get("tables"), dict):
+            if filename.casefold() == "lapine_random_options.json" and (
+                    not isinstance(data, dict) or not isinstance(data.get("tables"), dict)):
                 raise ValueError("隨機附魔機率資料格式錯誤")
         elif suffix in (".lua", ".lub"):
             if not any(token in head for token in ("return", "=", "{")):
