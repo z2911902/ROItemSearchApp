@@ -629,56 +629,56 @@ SKILL_INFO_LIST = {
 		["AttackRange"] = { 1, 1, 1 },
 		["_NeedSkillList"] = {
 			{ SKID.SG_HATE, 1 }
-		},
-		[SKID.SG_MOON_ANGER] = {
-			"SG_MOON_ANGER",
-			SkillName = "月亮的憤怒",
-			MaxLv = 3,
-			SpAmount = { 0, 0, 0 },
-			bSeperateLv = false,
-			IsPassive = true,
-			AttackRange = { 1, 1, 1 },
-			_NeedSkillList = {
-				{ SKID.SG_HATE, 2 }
-			}
-		},
-		[SKID.SG_STAR_ANGER] = {
-			"SG_STAR_ANGER",
-			SkillName = "星星的憤怒",
-			MaxLv = 3,
-			SpAmount = { 0, 0, 0 },
-			bSeperateLv = false,
-			IsPassive = true,
-			AttackRange = { 1, 1, 1 },
-			_NeedSkillList = {
-				{ SKID.SG_HATE, 3 }
-			}
-		},
-		[SKID.SG_SUN_BLESS] = {
-			"SG_SUN_BLESS",
-			SkillName = "太陽的祝福",
-			MaxLv = 5,
-			SpAmount = { 0, 0, 0, 0, 0 },
-			bSeperateLv = false,
-			IsPassive = true,
-			AttackRange = { 1, 1, 1, 1, 1 },
-			_NeedSkillList = {
-				{ SKID.SG_FEEL, 1 },
-				{ SKID.SG_HATE, 1 }
-			}
-		},
-		[SKID.SG_MOON_BLESS] = {
-			"SG_MOON_BLESS",
-			SkillName = "月亮的祝福",
-			MaxLv = 5,
-			SpAmount = { 0, 0, 0, 0, 0 },
-			bSeperateLv = false,
-			IsPassive = true,
-			AttackRange = { 1, 1, 1, 1, 1 },
-			_NeedSkillList = {
-				{ SKID.SG_FEEL, 2 },
-				{ SKID.SG_HATE, 2 }
-			}
+		}
+	},
+	[SKID.SG_MOON_ANGER] = {
+		"SG_MOON_ANGER",
+		SkillName = "月亮的憤怒",
+		MaxLv = 3,
+		SpAmount = { 0, 0, 0 },
+		bSeperateLv = false,
+		IsPassive = true,
+		AttackRange = { 1, 1, 1 },
+		_NeedSkillList = {
+			{ SKID.SG_HATE, 2 }
+		}
+	},
+	[SKID.SG_STAR_ANGER] = {
+		"SG_STAR_ANGER",
+		SkillName = "星星的憤怒",
+		MaxLv = 3,
+		SpAmount = { 0, 0, 0 },
+		bSeperateLv = false,
+		IsPassive = true,
+		AttackRange = { 1, 1, 1 },
+		_NeedSkillList = {
+			{ SKID.SG_HATE, 3 }
+		}
+	},
+	[SKID.SG_SUN_BLESS] = {
+		"SG_SUN_BLESS",
+		SkillName = "太陽的祝福",
+		MaxLv = 5,
+		SpAmount = { 0, 0, 0, 0, 0 },
+		bSeperateLv = false,
+		IsPassive = true,
+		AttackRange = { 1, 1, 1, 1, 1 },
+		_NeedSkillList = {
+			{ SKID.SG_FEEL, 1 },
+			{ SKID.SG_HATE, 1 }
+		}
+	},
+	[SKID.SG_MOON_BLESS] = {
+		"SG_MOON_BLESS",
+		SkillName = "月亮的祝福",
+		MaxLv = 5,
+		SpAmount = { 0, 0, 0, 0, 0 },
+		bSeperateLv = false,
+		IsPassive = true,
+		AttackRange = { 1, 1, 1, 1, 1 },
+		_NeedSkillList = {
+			{ SKID.SG_FEEL, 2 },
+			{ SKID.SG_HATE, 2 }
 		}
 	},
 	[SKID.SG_STAR_BLESS] = {
