@@ -8050,6 +8050,17 @@ class MainUI(QWidget):
     # ========================================================
     # Tab2：樹狀統計（名字 → 技能列表）
     # ========================================================
+    def _get_death_counts_for_display(self):
+        # vanish_points 只含 mode 1。受方篩選指定的是攻擊目標，不應排除攻方死亡。
+        counts = defaultdict(int)
+        start, end = self.damage_time_range or (0, math.inf)
+        if self.damage_playback_mode:
+            end = min(end, max(0.0, self.damage_playback_current_sec) + 1e-9)
+        for event in self.vanish_points:
+            if start <= event["time_ms"] / 1000 <= end:
+                counts[event["did"]] += 1
+        return counts
+
     def update_group_tree(self):
         data = self.current_filtered_data
         if not data:
@@ -8058,6 +8069,12 @@ class MainUI(QWidget):
 
         # 全域播放時，變身次數也只計算到目前 playhead。
         visible_state_change_count = self._get_transform_counts_for_display()
+        deaths = self._get_death_counts_for_display()
+
+        def actor_label(sid):
+            name = self.sid_name_map.get(sid) or self.did_name_map.get(sid)
+            actor = f"{name} ({sid})" if name and name != str(sid) else str(sid)
+            return f"{actor}　死亡次數：{deaths[sid]}"
 
         # ------------------------------------------------
         # 1. 將所有資料依「整秒」分組
@@ -8122,15 +8139,8 @@ class MainUI(QWidget):
             sorted_sids = sorted(sid_total.items(), key=lambda x: x[1], reverse=True)
 
             for sid, total in sorted_sids:
-                if sid in self.sid_name_map:
-                    name = self.sid_name_map[sid]
-                elif sid in self.did_name_map:
-                    name = self.did_name_map[sid]
-                else:
-                    name = str(sid)         
-
                 parent = QTreeWidgetItem([
-                    name,
+                    actor_label(sid),
                     "",
                     f"{total:,}",
                     "0"          # ★ 沒有完整秒，DPS 一律 0
@@ -8251,15 +8261,8 @@ class MainUI(QWidget):
         sorted_sids = sorted(sid_total.items(), key=lambda x: x[1], reverse=True)
 
         for sid, total in sorted_sids:
-            if sid in self.sid_name_map:
-                name = self.sid_name_map[sid]
-            elif sid in self.did_name_map:
-                name = self.did_name_map[sid]
-            else:
-                name = str(sid)
-
             parent = QTreeWidgetItem([
-                name,
+                actor_label(sid),
                 "",
                 f"{total:,}",
                 f"{sid_T_damage[sid]:,}"     # ★ 角色 DPS = T 秒傷害
