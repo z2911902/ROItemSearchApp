@@ -484,6 +484,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.TK_SPTIME] = {
@@ -492,6 +493,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.TK_POWER] = {
@@ -500,6 +502,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.TK_SEVENWIND] = {
@@ -618,59 +621,64 @@ SKILL_INFO_LIST = {
 	},
 	[SKID.SG_SUN_ANGER] = {
 		"SG_SUN_ANGER",
-		SkillName = "太陽的憤怒",
-		MaxLv = 3,
-		SpAmount = { 0, 0, 0 },
-		bSeperateLv = false,
-		AttackRange = { 1, 1, 1 },
-		_NeedSkillList = {
+		["SkillName"] = "太陽的憤怒",
+		["MaxLv"] = 3,
+		["SpAmount"] = { 0, 0, 0 },
+		["bSeperateLv"] = false,
+		["IsPassive"] = true,
+		["AttackRange"] = { 1, 1, 1 },
+		["_NeedSkillList"] = {
 			{ SKID.SG_HATE, 1 }
-		}
-	},
-	[SKID.SG_MOON_ANGER] = {
-		"SG_MOON_ANGER",
-		SkillName = "月亮的憤怒",
-		MaxLv = 3,
-		SpAmount = { 0, 0, 0 },
-		bSeperateLv = false,
-		AttackRange = { 1, 1, 1 },
-		_NeedSkillList = {
-			{ SKID.SG_HATE, 2 }
-		}
-	},
-	[SKID.SG_STAR_ANGER] = {
-		"SG_STAR_ANGER",
-		SkillName = "星星的憤怒",
-		MaxLv = 3,
-		SpAmount = { 0, 0, 0 },
-		bSeperateLv = false,
-		AttackRange = { 1, 1, 1 },
-		_NeedSkillList = {
-			{ SKID.SG_HATE, 3 }
-		}
-	},
-	[SKID.SG_SUN_BLESS] = {
-		"SG_SUN_BLESS",
-		SkillName = "太陽的祝福",
-		MaxLv = 5,
-		SpAmount = { 0, 0, 0, 0, 0 },
-		bSeperateLv = false,
-		AttackRange = { 1, 1, 1, 1, 1 },
-		_NeedSkillList = {
-			{ SKID.SG_FEEL, 1 },
-			{ SKID.SG_HATE, 1 }
-		}
-	},
-	[SKID.SG_MOON_BLESS] = {
-		"SG_MOON_BLESS",
-		SkillName = "月亮的祝福",
-		MaxLv = 5,
-		SpAmount = { 0, 0, 0, 0, 0 },
-		bSeperateLv = false,
-		AttackRange = { 1, 1, 1, 1, 1 },
-		_NeedSkillList = {
-			{ SKID.SG_FEEL, 2 },
-			{ SKID.SG_HATE, 2 }
+		},
+		[SKID.SG_MOON_ANGER] = {
+			"SG_MOON_ANGER",
+			SkillName = "月亮的憤怒",
+			MaxLv = 3,
+			SpAmount = { 0, 0, 0 },
+			bSeperateLv = false,
+			IsPassive = true,
+			AttackRange = { 1, 1, 1 },
+			_NeedSkillList = {
+				{ SKID.SG_HATE, 2 }
+			}
+		},
+		[SKID.SG_STAR_ANGER] = {
+			"SG_STAR_ANGER",
+			SkillName = "星星的憤怒",
+			MaxLv = 3,
+			SpAmount = { 0, 0, 0 },
+			bSeperateLv = false,
+			IsPassive = true,
+			AttackRange = { 1, 1, 1 },
+			_NeedSkillList = {
+				{ SKID.SG_HATE, 3 }
+			}
+		},
+		[SKID.SG_SUN_BLESS] = {
+			"SG_SUN_BLESS",
+			SkillName = "太陽的祝福",
+			MaxLv = 5,
+			SpAmount = { 0, 0, 0, 0, 0 },
+			bSeperateLv = false,
+			IsPassive = true,
+			AttackRange = { 1, 1, 1, 1, 1 },
+			_NeedSkillList = {
+				{ SKID.SG_FEEL, 1 },
+				{ SKID.SG_HATE, 1 }
+			}
+		},
+		[SKID.SG_MOON_BLESS] = {
+			"SG_MOON_BLESS",
+			SkillName = "月亮的祝福",
+			MaxLv = 5,
+			SpAmount = { 0, 0, 0, 0, 0 },
+			bSeperateLv = false,
+			IsPassive = true,
+			AttackRange = { 1, 1, 1, 1, 1 },
+			_NeedSkillList = {
+				{ SKID.SG_FEEL, 2 },
+				{ SKID.SG_HATE, 2 }
+			}
 		}
 	},
 	[SKID.SG_STAR_BLESS] = {
@@ -679,6 +687,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SG_FEEL, 3 },
@@ -691,6 +700,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GD_DEVELOPMENT] = {
@@ -699,6 +709,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.SG_FRIEND] = {
@@ -707,6 +718,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 }
 	},
 	[SKID.SG_KNOWLEDGE] = {
@@ -715,6 +727,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SG_FUSION] = {
@@ -989,6 +1002,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 7,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.TK_SPTIME, 1 }
@@ -1085,7 +1099,7 @@ SKILL_INFO_LIST = {
 	},
 	[SKID.WS_WEAPONREFINE] = {
 		"WS_WEAPONREFINE",
-		SkillName = "武器精煉",
+		SkillName = "武器精練",
 		MaxLv = 10,
 		SpAmount = { 30, 30, 30, 30, 30, 30, 30, 30, 30, 30 },
 		bSeperateLv = false,
@@ -1147,6 +1161,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.PR_MACEMASTERY, 10 },
@@ -1548,6 +1563,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GC_CROSSRIPPERSLASHER] = {
@@ -1567,6 +1583,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.AB_CLEMENTIA] = {
@@ -1586,6 +1603,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.AL_CRUCIS] = {
@@ -1716,6 +1734,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.NJ_SYURIKEN] = {
@@ -1838,6 +1857,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.NJ_KOUENKA] = {
@@ -2220,6 +2240,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.AM_TWILIGHT4] = {
@@ -2340,6 +2361,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MC_INCCARRY, 3 }
@@ -2471,6 +2493,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MC_DISCOUNT, 3 }
@@ -2602,6 +2625,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MC_INCCARRY, 5 }
@@ -3370,6 +3394,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.NPC_HELLPOWER] = {
@@ -3386,6 +3411,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GM_SANDMAN] = {
@@ -3450,6 +3476,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.AC_OWL, 3 }
@@ -3515,6 +3542,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.SM_TWOHAND] = {
@@ -3523,6 +3551,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SM_SWORD, 1 }
@@ -3534,6 +3563,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MA_LANDMINE] = {
@@ -3566,6 +3596,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.EL_WIND_SLASH] = {
@@ -3632,6 +3663,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GD_GUARDRESEARCH] = {
@@ -3640,6 +3672,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.KN_PIERCE] = {
@@ -3786,6 +3819,7 @@ SKILL_INFO_LIST = {
 		Type = "Quest",
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.AS_VENOMKNIFE] = {
@@ -3821,6 +3855,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SM_ENDURE, 1 }
@@ -3869,6 +3904,7 @@ SKILL_INFO_LIST = {
 		Type = "Quest",
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.BS_GREED] = {
@@ -3940,6 +3976,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.KN_CAVALIERMASTERY] = {
@@ -3948,6 +3985,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.KN_RIDING, 1 }
@@ -3986,6 +4024,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.EL_WATER_SCREEN] = {
@@ -4119,6 +4158,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.NC_FLAMELAUNCHER] = {
@@ -4474,6 +4514,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SO_EL_CONTROL, 3 }
@@ -4496,6 +4537,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.GN_THORNS_TRAP] = {
@@ -4548,6 +4590,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.AB_SECRAMENT] = {
@@ -4794,6 +4837,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.HFLI_SPEED] = {
@@ -4842,6 +4886,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.GD_GLORYGUILD] = {
@@ -4858,6 +4903,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_IRON, 1 }
@@ -4877,6 +4923,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_IRON, 1 }
@@ -4904,6 +4951,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_ENCHANTEDSTONE, 1 }
@@ -4923,6 +4971,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 }
 	},
 	[SKID.EL_TYPOON_MIS_ATK] = {
@@ -4939,6 +4988,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_DAGGER, 1 }
@@ -4950,6 +5000,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_SWORD, 1 }
@@ -4961,6 +5012,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_SWORD, 2 }
@@ -4972,6 +5024,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_KNUCKLE, 1 }
@@ -4983,6 +5036,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_DAGGER, 1 }
@@ -4994,6 +5048,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_DAGGER, 2 }
@@ -5005,6 +5060,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.BS_FINDINGORE] = {
@@ -5013,6 +5069,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.BS_HILTBINDING, 1 },
@@ -5025,6 +5082,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.BS_HILTBINDING, 1 }
@@ -5047,6 +5105,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.BS_HAMMERFALL] = {
@@ -5063,6 +5122,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.BS_ADRENALINE] = {
@@ -5319,6 +5379,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.RK_CRUSHSTRIKE] = {
@@ -5335,6 +5396,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.RK_VITALITYACTIVATION] = {
@@ -5370,6 +5432,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GC_ANTIDOTE] = {
@@ -5400,6 +5463,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.HT_BEASTBANE, 1 }
@@ -5492,6 +5556,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.HT_BLITZBEAT, 5 }
@@ -5576,6 +5641,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.EL_ROCK_CRUSHER] = {
@@ -5592,6 +5658,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.AS_RIGHT, 2 }
@@ -5603,6 +5670,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.AS_CLOAKING] = {
@@ -5656,6 +5724,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 }
 	},
 	[SKID.AS_POISONREACT] = {
@@ -5675,6 +5744,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.AS_VENOMDUST] = {
@@ -5713,6 +5783,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.HT_CLAYMORETRAP, 1 },
@@ -5779,6 +5850,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.NV_TRICKDEAD] = {
@@ -5818,6 +5890,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SM_MOVINGRECOVERY] = {
@@ -5827,6 +5900,7 @@ SKILL_INFO_LIST = {
 		Type = "Quest",
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.SC_FEINTBOMB] = {
@@ -5858,6 +5932,7 @@ SKILL_INFO_LIST = {
 		Type = "Quest",
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.LG_MOONSLASHER] = {
@@ -6130,6 +6205,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.MG_ENERGYCOAT] = {
@@ -6179,6 +6255,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 1 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.EL_ZEPHYR] = {
@@ -6251,6 +6328,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.MG_SAFETYWALL] = {
@@ -6336,6 +6414,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.TF_STEAL, 1 }
@@ -6369,6 +6448,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.TF_HIDING, 1 }
@@ -6489,6 +6569,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.RG_STRIPSHIELD, 3 }
@@ -6516,6 +6597,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.RG_GANGSTER, 1 }
@@ -6551,6 +6633,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.RG_INTIMIDATE, 5 }
@@ -6573,6 +6656,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.AM_AXEMASTERY] = {
@@ -6581,6 +6665,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GD_GUARDUP] = {
@@ -6589,6 +6674,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 3,
 		SpAmount = { 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1 }
 	},
 	[SKID.GD_APPROVAL] = {
@@ -6597,6 +6683,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.MER_INCAGI] = {
@@ -6613,6 +6700,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MER_BLESSING] = {
@@ -6925,13 +7013,13 @@ SKILL_INFO_LIST = {
 		bSeperateLv = false,
 		AttackRange = { 1 }
 	},
-	[SKID.MH_SONIC_CRAW] = {
-		"MH_SONIC_CRAW",
+	[SKID.MH_SONIC_CLAW] = {
+		"MH_SONIC_CLAW",
 		SkillName = "音速利爪",
 		MaxLv = 5,
 		SpAmount = { 20, 25, 30, 35, 40 },
 		bSeperateLv = true,
-		AttackRange = { 1, 1, 1, 1, 1 }
+		AttackRange = { 3, 3, 3, 3, 3 }
 	},
 	[SKID.MH_SILENT_BREEZE] = {
 		"MH_SILENT_BREEZE",
@@ -6975,6 +7063,7 @@ SKILL_INFO_LIST = {
 		Type = "Quest",
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.MH_SUMMON_LEGION] = {
@@ -6999,6 +7088,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SA_CREATECON] = {
@@ -7075,6 +7165,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.EL_CURSED_SOIL] = {
@@ -7099,6 +7190,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.HLIF_AVOID] = {
@@ -7153,6 +7245,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.GN_HELLS_PLANT] = {
@@ -7246,6 +7339,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.CR_TRUST] = {
@@ -7254,6 +7348,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.EL_WATER_SCREW_ATK] = {
@@ -7514,6 +7609,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 9,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MG_STONECURSE] = {
@@ -7599,6 +7695,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.AL_DEMONBANE, 10 },
@@ -7623,6 +7720,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MO_BLADESTOP, 2 }
@@ -7693,6 +7791,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MO_DODGE, 5 }
@@ -7736,6 +7835,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MO_IRONHAND, 5 },
@@ -7947,6 +8047,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.WM_SONG_OF_MANA] = {
@@ -8044,6 +8145,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SA_CASTCANCEL, 1 }
@@ -8169,6 +8271,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SA_ADVANCEDBOOK, 9 }
@@ -8462,6 +8565,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SA_INSTANTDEATH] = {
@@ -8768,6 +8872,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.LG_PIETY] = {
@@ -8823,8 +8928,8 @@ SKILL_INFO_LIST = {
 		bSeperateLv = false,
 		AttackRange = { 9, 9 }
 	},
-	[SKID.BA_FROSTJOKE] = {
-		"BA_FROSTJOKE",
+	[SKID.BA_FROSTJOKER] = {
+		"BA_FROSTJOKER",
 		SkillName = "冷笑話",
 		MaxLv = 5,
 		SpAmount = { 12, 14, 16, 18, 20 },
@@ -8930,6 +9035,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SC_MAELSTROM] = {
@@ -9208,6 +9314,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.ITM_TOMAHAWK] = {
@@ -9280,6 +9387,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 4,
 		SpAmount = { 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.NC_MADOLICENCE, 4 }
@@ -9357,6 +9465,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.RA_WUGMASTERY, 1 }
@@ -9412,6 +9521,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.RA_FEARBREEZE] = {
@@ -9467,6 +9577,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		NeedSkillList = {
 			[JOBID.JT_CRUSADER] = {
@@ -9700,6 +9811,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MG_SRECOVERY, 5 },
@@ -9724,6 +9836,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MG_SRECOVERY, 5 },
@@ -9790,6 +9903,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.AL_DP, 3 }
@@ -9875,6 +9989,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.KN_CAVALIERMASTERY, 1 }
@@ -9923,6 +10038,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.PF_SOULCHANGE] = {
@@ -9964,6 +10080,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.TF_DOUBLE, 5 },
@@ -10082,6 +10199,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.GS_SINGLEACTION, 1 }
@@ -10104,6 +10222,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.KO_LEFT] = {
@@ -10112,6 +10231,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.KO_JYUMONJIKIRI] = {
@@ -10889,6 +11009,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.GM_WIDE_RESURRECTION] = {
@@ -10929,6 +11050,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.SU_BITE] = {
@@ -10992,6 +11114,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SU_LOPE, 3 }
@@ -11135,6 +11258,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SU_TUNAPARTY, 3 }
@@ -11146,6 +11270,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SU_CN_POWDERING, 3 }
@@ -11157,6 +11282,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SU_LUNATICCARROTBEAT, 3 }
@@ -11256,6 +11382,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = {},
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = {},
 		_NeedSkillList = {
 			{ SKID.SU_SVG_SPIRIT, 5 }
@@ -11278,6 +11405,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = {},
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = {},
 		_NeedSkillList = {
 			{ SKID.SU_NYANGGRASS, 5 }
@@ -11300,6 +11428,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = {},
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = {},
 		_NeedSkillList = {
 			{ SKID.SU_SHRIMPARTY, 5 }
@@ -12530,6 +12659,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SG_DEVIL, 10 }
@@ -12764,6 +12894,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SP_SOULCOLLECT, 1 }
@@ -12855,6 +12986,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {}
 	},
@@ -12873,6 +13005,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {}
 	},
@@ -13129,6 +13262,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 1,
 		SpAmount = { 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 }
 	},
 	[SKID.WL_READING_SB_READING] = {
@@ -13614,6 +13748,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.DK_DRAGONIC_AURA] = {
@@ -13636,6 +13771,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.IQ_POWERFUL_FAITH] = {
@@ -13666,6 +13802,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.IQ_SINCERE_FAITH] = {
@@ -13707,6 +13844,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.IG_SPEAR_SWORD_M] = {
@@ -13715,6 +13853,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.IG_ATTACK_STANCE] = {
@@ -13769,6 +13908,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SHC_ENCHANTING_SHADOW] = {
@@ -13811,6 +13951,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.CD_ARGUTUS_VITA] = {
@@ -13855,6 +13996,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.CD_DILECTIO_HEAL] = {
@@ -13899,6 +14041,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.BO_THE_WHOLE_PROTECTION] = {
@@ -13951,6 +14094,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.RA_RESEARCHTRAP, 3 }
@@ -13973,6 +14117,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.WH_HAWKRUSH] = {
@@ -14003,6 +14148,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 5,
 		SpAmount = { 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1 }
 	},
 	[SKID.TR_RETROSPECTION] = {
@@ -14113,6 +14259,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.ABC_MAGIC_SWORD_M] = {
@@ -14121,6 +14268,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SC_REPRODUCE, 5 },
@@ -14176,6 +14324,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MT_ABR_M] = {
@@ -14184,6 +14333,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.MT_M_MACHINE, 1 }
@@ -14286,6 +14436,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.EM_SPELL_ENCHANTING] = {
@@ -14328,6 +14479,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 		_NeedSkillList = {
 			{ SKID.SO_EL_SYMPATHY, 1 }
@@ -14647,6 +14799,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MH_TWISTER_CUTTER] = {
@@ -14671,6 +14824,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MH_BLAZING_AND_FURIOUS] = {
@@ -14695,6 +14849,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MH_TOXIN_OF_MANDARA] = {
@@ -14719,6 +14874,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MH_GLANZEN_SPIES] = {
@@ -14751,6 +14907,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.MH_BLAST_FORGE] = {
@@ -14775,6 +14932,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SKE_WAR_BOOK_MASTERY] = {
@@ -14783,6 +14941,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SKE_ENCHANTING_SKY] = {
@@ -14803,6 +14962,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SOA_SOUL_MASTERY] = {
@@ -14811,6 +14971,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SOA_TALISMAN_OF_PROTECTION] = {
@@ -14890,6 +15051,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.SH_COMMUNE_WITH_CHUL_HO] = {
@@ -14897,6 +15059,7 @@ SKILL_INFO_LIST = {
 		SkillName = "靈物交流: 鐵虎",
 		MaxLv = 1,
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SH_MYSTICAL_CREATURE_MASTERY, 7 },
@@ -14908,6 +15071,7 @@ SKILL_INFO_LIST = {
 		SkillName = "靈物交流: 神龜",
 		MaxLv = 1,
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SH_MYSTICAL_CREATURE_MASTERY, 7 },
@@ -14943,6 +15107,7 @@ SKILL_INFO_LIST = {
 		SkillName = "靈物交流: 玄鹿",
 		MaxLv = 1,
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1 },
 		_NeedSkillList = {
 			{ SKID.SH_MYSTICAL_CREATURE_MASTERY, 7 },
@@ -14991,6 +15156,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.NW_GRENADE_MASTERY] = {
@@ -14999,6 +15165,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.NW_INTENSIVE_AIM] = {
@@ -16357,6 +16524,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.HN_SELFSTUDY_SOCERY] = {
@@ -16365,6 +16533,7 @@ SKILL_INFO_LIST = {
 		MaxLv = 10,
 		SpAmount = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 		bSeperateLv = false,
+		IsPassive = true,
 		AttackRange = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
 	},
 	[SKID.HN_DOUBLEBOWLINGBASH] = {
@@ -17616,7 +17785,7 @@ SKILL_INFO_LIST = {
 	},
 	[SKID.AG_ENERGY_CONVERSION] = {
 		"AG_ENERGY_CONVERSION",
-		SkillName = "能量轉化",
+		SkillName = "能量轉換",
 		MaxLv = 5,
 		SpAmount = { 10, 10, 10, 10, 10 },
 		ApAmount = { 22, 19, 16, 13, 10 },

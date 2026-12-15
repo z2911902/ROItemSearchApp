@@ -1056,7 +1056,8 @@ tblLapineUpgradeBox = {
 			NotSocketEnchantItem = false,
 			TargetItems = {
 				{ "Occult_Nature_Cape", 480276 },
-				{ "Occult_Nature_Cape_LT", 480526 }
+				{ "Occult_Nature_Cape_LT", 480526 },
+				{ "Occult_Nature_Cape_UPD", 481039 }
 			},
 			NeedSource_String = "曼妙自然之力斗篷"
 		},
@@ -5361,6 +5362,10 @@ tblLapineUpgradeBox = {
 			NeedOptionNumMin = 0,
 			NotSocketEnchantItem = false,
 			TargetItems = {
+				{ "S_Magical_M_Armor", 24993 },
+				{ "S_Magical_M_Shoes", 24994 },
+				{ "S_Magical_M_Earring", 24995 },
+				{ "S_Magical_M_Pendant", 24996 },
 				{ "S_SU_HRC_Earring", 1270031 },
 				{ "S_SU_HRC_Pendant", 1270032 },
 				{ "S_SU_BSP_Armor", 1270033 },
@@ -6927,6 +6932,10 @@ tblLapineUpgradeBox = {
 			NeedOptionNumMin = 0,
 			NotSocketEnchantItem = false,
 			TargetItems = {
+				{ "S_Magical_M_Armor", 24993 },
+				{ "S_Magical_M_Shoes", 24994 },
+				{ "S_Magical_M_Earring", 24995 },
+				{ "S_Magical_M_Pendant", 24996 },
 				{ "S_SU_HRC_Earring", 1270031 },
 				{ "S_SU_HRC_Pendant", 1270032 },
 				{ "S_SU_BSP_Armor", 1270033 },

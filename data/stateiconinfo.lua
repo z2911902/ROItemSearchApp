@@ -4755,8 +4755,9 @@ StateIconList[EFST_IDs.EFST_MISTY_FROST] = {
 	haveTimeLimit = 1,
 	posTimeLimitStr = 2,
 	descript = {
-		{ "結冰狀態", COLOR_TITLE_DEBUFF },
-		{ "%s", COLOR_TIME }
+		{ "結霜狀態", COLOR_TITLE_DEBUFF },
+		{ "%s", COLOR_TIME },
+		{ "增加受到凍僵術的傷害。" }
 	}
 }
 StateIconList[EFST_IDs.EFST_MAGIC_POISON] = {
@@ -7773,5 +7774,25 @@ StateIconList[EFST_IDs.EFST_GEFFEN_MAGIC3] = {
 		{ "受人類型魔物的" },
 		{ "傷害減少" },
 		{ "%s", COLOR_TIME }
+	}
+}
+StateIconList[EFST_IDs.EFST_CONTENTS_42] = {
+	haveTimeLimit = 1,
+	posTimeLimitStr = 2,
+	descript = {
+		{ "賦予次元魔力抗性(3階段)", COLOR_TITLE_BUFF },
+		{ "%s", COLOR_TIME },
+		{ "已賦予零號細胞區域" },
+		{ "次元魔力抗性。" }
+	}
+}
+StateIconList[EFST_IDs.EFST_CONTENTS_44] = {
+	haveTimeLimit = 1,
+	posTimeLimitStr = 2,
+	descript = {
+		{ "賦予次元魔力抗性(4階段)", COLOR_TITLE_BUFF },
+		{ "%s", COLOR_TIME },
+		{ "已賦予零號細胞區域" },
+		{ "強大的次元魔力抗性。" }
 	}
 }
