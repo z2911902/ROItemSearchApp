@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtWidgets import QLineEdit
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QAbstractItemView, QPushButton
 from PySide6.QtWidgets import QAbstractScrollArea
 from PySide6.QtWidgets import QCheckBox
 
@@ -239,13 +241,27 @@ class PackageViewer(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(2)
         self.table.setHorizontalHeaderLabels(["物品名稱", "機率 %"])
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
+        copy_selection = QAction("複製選取內容", self.table)
+        copy_selection.setShortcut(QKeySequence.StandardKey.Copy)
+        copy_selection.setShortcutContext(Qt.WidgetShortcut)
+        copy_selection.triggered.connect(self.copy_selected_cells)
+        self.table.addAction(copy_selection)
 
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Fixed)
         self.table.setColumnWidth(1, 100)
 
-        layout.addWidget(self.table, 3)
+        right_layout = QVBoxLayout()
+        self.copy_package_button = QPushButton("複製箱子名稱、內容與機率")
+        self.copy_package_button.setEnabled(False)
+        self.copy_package_button.clicked.connect(self.copy_package)
+        right_layout.addWidget(self.copy_package_button)
+        right_layout.addWidget(self.table)
+        layout.addLayout(right_layout, 3)
 
 
         # 填入所有 package id
@@ -274,14 +290,33 @@ class PackageViewer(QWidget):
         self.resize(900, 600)
         self.adjust_left_list_width()
 
-    # ============================================================
-    # 當左邊選擇 Package ID 時
-    # ============================================================
+    def copy_selected_cells(self):
+        cells = {(index.row(), index.column()): index.data()
+                 for index in self.table.selectedIndexes()}
+        if not cells:
+            return
+        rows = sorted({row for row, col in cells})
+        columns = sorted({col for row, col in cells})
+        lines = ["\t".join(cells.get((row, col), "") for col in columns)
+                 for row in rows]
+        QApplication.clipboard().setText("\n".join(lines))
+
+    def copy_package(self):
+        package = self.list_packages.currentItem()
+        if package is None:
+            return
+        lines = [package.text(), "物品名稱\t機率"]
+        for row in range(self.table.rowCount()):
+            lines.append("\t".join(self.table.item(row, col).text() for col in range(2)))
+        QApplication.clipboard().setText("\n".join(lines))
+
     def on_pkg_selected(self):
+        self.table.clearSelection()
+        self.copy_package_button.setEnabled(self.list_packages.currentItem() is not None)
         if not self.list_packages.currentItem():
+            self.table.setRowCount(0)
             return
 
-        text = self.list_packages.currentItem().text()
         pkg_id = self.list_packages.currentItem().data(32)  # 取第一個欄位
 
         items = self.packages[pkg_id]
