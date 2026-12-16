@@ -51,7 +51,7 @@ def parse_skill_descriptions(text):
     return result
 
 
-def build_client_skill_trees(info, positions, job_dict):
+def build_client_skill_trees(info, positions, job_dict, *, job_key=None):
     """Return the existing tree structure with job-specific prerequisites resolved."""
     chains = {job: [job] for job in positions}
     for entry in job_dict.values():
@@ -60,6 +60,8 @@ def build_client_skill_trees(info, positions, job_dict):
             chains[job] = [name for name in str(entry.get("id_jobneme_OL") or '').split('/') if name] + [job]
     result = {}
     for job, chain in chains.items():
+        if job_key is not None and job != job_key:
+            continue
         rows = {}
         for stage in chain:
             codes = list(positions.get(stage, {})) + list(EXTRA_JOB_SKILLS.get(stage, ()))
@@ -75,9 +77,9 @@ def build_client_skill_trees(info, positions, job_dict):
                 overrides = source.get("NeedSkillList", {})
                 # An override is a replacement, including an explicitly empty table.
                 for ancestor in reversed(chain[:chain.index(stage) + 1]):
-                    job_key = "JT_" + ancestor.upper()
-                    if job_key in overrides:
-                        requirements = overrides[job_key]
+                    override_key = "JT_" + ancestor.upper()
+                    if override_key in overrides:
+                        requirements = overrides[override_key]
                         break
                 quest = source.get("Type") in ("Quest", "Soul") or code in EXTRA_JOB_SKILLS.get(stage, ())
                 rows[code] = {
@@ -91,8 +93,8 @@ def build_client_skill_trees(info, positions, job_dict):
     return result
 
 
-def load_client_skill_sources(data_dir, job_dict, parse_positions):
+def load_client_skill_sources(data_dir, job_dict, parse_positions, *, job_key=None):
     folder = Path(data_dir)
     positions = parse_positions((folder / "skilltreeview.lub").read_text(encoding="utf-8-sig"))
     info = parse_skill_info((folder / "SkillInfoList.lub").read_text(encoding="utf-8-sig"))
-    return build_client_skill_trees(info, positions, job_dict), positions
+    return build_client_skill_trees(info, positions, job_dict, job_key=job_key), positions
