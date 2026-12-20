@@ -1,0 +1,130 @@
+{
+  "id": 22497,
+  "name": "Immortal Lord",
+  "spriteName": "CH1_MD_HEMEL",
+  "availableServers": [
+    "dpRO",
+    "kROM"
+  ],
+  "spriteUrl": "https://static.divine-pride.net/images/mobs/png/22497.png",
+  "spriteSheetUrl": "https://static.divine-pride.net/images/spritesheets/npc/22497.png",
+  "level": 0,
+  "baseExperience": 0,
+  "jobExperience": 0,
+  "expPenaltyTable": [
+    {
+      "level": 1,
+      "percent": 100,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 6,
+      "percent": 95,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 11,
+      "percent": 90,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 16,
+      "percent": 85,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 21,
+      "percent": 60,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 26,
+      "percent": 35,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 31,
+      "percent": 10,
+      "baseExperience": 0,
+      "jobExperience": 0
+    }
+  ],
+  "race": "Unknown",
+  "element": "Neutral",
+  "elementLevel": 0,
+  "size": "Medium",
+  "type": "Normal",
+  "aiFlags": [],
+  "aiFlagDetails": null,
+  "attributes": [],
+  "health": null,
+  "magicHealth": null,
+  "attackRange": null,
+  "magicAttackRange": null,
+  "range": null,
+  "def": null,
+  "mDef": null,
+  "hit": null,
+  "flee": null,
+  "criticalHit": null,
+  "speed": null,
+  "attackSpeed": null,
+  "res": 0,
+  "mRes": 0,
+  "str": null,
+  "agi": null,
+  "vit": null,
+  "int": null,
+  "dex": null,
+  "luk": null,
+  "elementResistances": [],
+  "drops": [],
+  "mvpDrops": [],
+  "dropVersions": {},
+  "mvpDropVersions": {},
+  "mapSpecificDrops": [],
+  "mapDropVersions": {
+    "default": []
+  },
+  "spawns": [],
+  "skills": [],
+  "statsVersions": {
+    "default": {
+      "level": 0,
+      "race": "Unknown",
+      "element": "Neutral",
+      "elementLevel": 0,
+      "size": "Medium",
+      "str": null,
+      "agi": null,
+      "vit": null,
+      "int": null,
+      "dex": null,
+      "luk": null,
+      "health": null,
+      "def": null,
+      "mDef": null,
+      "range": null,
+      "attackRange": null,
+      "magicAttackRange": null,
+      "hit": null,
+      "flee": null,
+      "res": 0,
+      "mRes": 0,
+      "speed": null,
+      "attackSpeed": null
+    }
+  },
+  "spawnVersions": {},
+  "skillVersions": {},
+  "history": [],
+  "otherServers": [],
+  "region": "twRO",
+  "adminData": null
+}

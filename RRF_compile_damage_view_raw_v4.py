@@ -17,23 +17,26 @@ import os
 import queue
 import re
 import struct
+from rrf_status import monster_hp_by_hit
 import threading
 import time
 import traceback
 from collections import defaultdict
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QPushButton, QTabWidget,
-    QTableWidget, QTableWidgetItem, QFileDialog, QLabel,
-    QTreeWidget, QTreeWidgetItem, QHBoxLayout, QCheckBox, QProgressBar,
+    QTableWidget, QTableWidgetItem, QFileDialog, QLabel, QStyledItemDelegate,
+    QTreeWidget, QTreeView, QTreeWidgetItem, QHBoxLayout, QCheckBox, QProgressBar,
     QTableView, QSplitter, QAbstractItemView, QScrollBar, QSlider, QSizePolicy,
-    QComboBox, QLineEdit, QSpinBox, QHeaderView, QDialog, QTextEdit, QMenu,
+    QComboBox, QCompleter, QLineEdit, QSpinBox, QHeaderView, QDialog, QTextEdit, QMenu,
 )
 from PySide6.QtCore import (
-    QObject, QThread, Signal, QAbstractTableModel, QModelIndex, QRectF,
-    Qt, QTimer,
+    QObject, QThread, Signal, QAbstractTableModel, QModelIndex, QRectF, QPoint,
+    Qt, QTimer, QEvent,
 )
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import PolyCollection
 import matplotlib.pyplot as plt
 from matplotlib.font_manager import FontProperties
 import mplcursors
@@ -43,11 +46,11 @@ from PySide6.QtGui import (
 )
 from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.ticker import FuncFormatter, MultipleLocator
-from matplotlib.widgets import SpanSelector
 font_path = r"C:\Windows\Fonts\msjh.ttc"  # 微軟正黑體
 
 # Pure-Python RRF parser: no RagnarokReplayExample.exe / copy.txt required.
 from rrf_reader import RRFIncrementalReader
+from rrf_status import INSIGNIAS, skill_label, ground_effect_description, ground_effect_style, GroundSkillTimeline, monster_field_intervals, target_status_intervals, RELIEVE_DAMAGE, damage_reduction_label
 
 font = FontProperties(fname=font_path)
 plt.rcParams['font.family'] = font.get_name()
@@ -186,38 +189,380 @@ parsed_lub_items = parse_lub_file("data\\iteminfo_new.lua")
 item_name_map = {item_id: data["name"] for item_id, data in parsed_lub_items.items()}
 item_effect_map = {item_id: data["EffectID"] for item_id, data in parsed_lub_items.items()}
 
-class MyNavigationToolbar(NavigationToolbar):
-    def __init__(self, canvas, parent=None):
-        super().__init__(canvas, parent)
-        self._right_pan = False  # 是否正在右鍵拖曳
+class DamageHistoryTable(QTableWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMouseTracking(True)
+        self._sum_tip = QLabel(self, Qt.ToolTip | Qt.WindowTransparentForInput)
+        self._sum_tip.setAttribute(Qt.WA_ShowWithoutActivating)
+        self._sum_tip.setStyleSheet(
+            "background: #202735; color: white; border: 1px solid #609cca;"
+            "border-radius: 4px; padding: 5px 9px; font-weight: bold;"
+        )
+        self._pointer = None
+        self.itemSelectionChanged.connect(self._sum_selection)
+
+    def _sum_selection(self):
+        count = total = 0
+        for area in self.selectedRanges():
+            if area.leftColumn() <= 4 <= area.rightColumn():
+                for row in range(area.topRow(), area.bottomRow() + 1):
+                    item = self.item(row, 4)
+                    value = item.data(Qt.UserRole) if item else None
+                    if value is not None:
+                        count += 1
+                        total += value
+        self._sum_tip.setText(f"已選 {count:,} 格　總傷害 {total:,}" if count else "")
+        self._sum_tip.adjustSize()
+        self._position_tip()
+
+    def _position_tip(self):
+        tip = self._sum_tip
+        pos = self._pointer
+        if (pos is None or not tip.text() or not self.viewport().rect().contains(pos)
+                or not self.selectionModel().isSelected(self.indexAt(pos))):
+            tip.hide()
+            return
+        point = self.viewport().mapToGlobal(pos)
+        screen = QApplication.screenAt(point) or self.screen()
+        bounds = screen.availableGeometry()
+        x = point.x() + 18
+        if x + tip.width() > bounds.right():
+            x = point.x() - tip.width() - 12
+        tip.move(x, min(point.y() + 5, bounds.bottom() - tip.height()))
+        tip.show()
+
+    def mouseMoveEvent(self, event):
+        self._pointer = event.position().toPoint()
+        super().mouseMoveEvent(event)
+        self._position_tip()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.RightButton:
-            self._right_pan = True
-            self._pan_start(event)
+        self._pointer = event.position().toPoint() if event.button() == Qt.LeftButton else None
+        super().mousePressEvent(event)
+        self._position_tip()
+
+    def viewportEvent(self, event):
+        if event.type() in (QEvent.Leave, QEvent.Hide) and hasattr(self, "_sum_tip"):
+            self._pointer = None
+            self._sum_tip.hide()
+        return super().viewportEvent(event)
+
+
+class DamageBarDelegate(QStyledItemDelegate):
+    """用儲存格的相對寬度繪製底色，保留原生文字、選取與複製行為。"""
+    maximum = 0
+    bar_color = QColor(57, 150, 222, 112)
+
+    def paint(self, painter, option, index):
+        damage = index.data(Qt.UserRole) or 0
+        if damage > 0 and self.maximum > 0:
+            bar = QRectF(option.rect)
+            bar.setWidth(bar.width() * min(1.0, damage / self.maximum))
+            painter.fillRect(bar, self.bar_color)
+        super().paint(painter, option, index)
+
+
+class ActorFilterBox(QComboBox):
+    """搜尋時保留原先選取的 ID，選定候選項後才套用篩選。"""
+    def __init__(self):
+        super().__init__()
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setToolTip("輸入部分名稱或 ID 搜尋，點選結果或按 Enter 套用")
+        self.completer().setCompletionMode(QCompleter.PopupCompletion)
+        self.completer().setFilterMode(Qt.MatchContains)
+        self.completer().setCaseSensitivity(Qt.CaseInsensitive)
+        self.completer().popup().installEventFilter(self)
+        self.lineEdit().editingFinished.connect(self.restore_selection)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.KeyPress and obj is self.completer().popup():
+            if event.key() == Qt.Key_Escape:
+                self.restore_selection()
+            elif event.key() in (Qt.Key_Return, Qt.Key_Enter) and not obj.currentIndex().isValid():
+                first = obj.model().index(0, 0)
+                if first.isValid():
+                    obj.setCurrentIndex(first)
+        return super().eventFilter(obj, event)
+
+    def restore_selection(self):
+        self.setEditText(self.selected_text())
+
+    def selected_text(self):
+        return self.itemText(self.currentIndex())
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if event.reason() == Qt.MouseFocusReason:
+            QTimer.singleShot(0, self.lineEdit().selectAll)
+
+    def searching(self):
+        return self.completer().popup().isVisible() or (
+            self.hasFocus() and self.currentText() != self.itemText(self.currentIndex()))
+
+
+class ReplayRuler(QSlider):
+    """共用毫秒播放位置，刻度與圖表使用相同的時間座標。"""
+    def __init__(self, ui):
+        super().__init__(Qt.Horizontal, ui)
+        self.ui = ui
+        self.drag_view = None
+        self.range_edge = None
+        self.preview = None
+        self.preview_rows = None
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self.refresh_preview)
+        self.setMouseTracking(True)
+        self.setFixedHeight(51)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Replay 時間尺")
+        self.setToolTip("白色拉柄涵蓋整段錄影，拖曳後圖表與統計會同步縮放。雙擊白線恢復全範圍。點擊刻度定位播放線。")
+
+    def view(self):
+        ui = self.ui
+        if ui.tabs.currentIndex() == 0 and ui.canvas.time_axis is not None:
+            ax = ui.canvas.time_axis
+            ratio = ui.canvas.devicePixelRatioF()
+            return ax.bbox.x0 / ratio, ax.bbox.width / ratio, *ax.get_xlim()
+        return 12, max(1, self.width() - 24), 0, self.maximum() / 1000
+
+    def time_at(self, x):
+        left, width, start, end = self.drag_view
+        fraction = min(1, max(0, (x - left) / max(1, width)))
+        if x <= round(left):
+            fraction = 0
+        elif x >= round(left + width):
+            fraction = 1
+        return round(float(start + fraction * (end - start)), 3)
+
+    def scrub(self, x):
+        self.setValue(round(1000 * self.time_at(x)))
+        self.ui.canvas.update()
+
+    def bounds(self):
+        return self.preview or self.ui.damage_time_range or (0, self.maximum() / 1000)
+
+    def overview(self):
+        # 下方白線始終保留完整錄影，方便再把選取範圍往外拉。
+        if self.range_edge is not None and self.drag_view is not None:
+            return self.drag_view
+        left, width, *_ = self.view()
+        return left, width, 0, self.maximum() / 1000
+
+    def handles(self):
+        left, width, start, end = self.overview()
+        scale = width / max(0.001, end - start)
+        return tuple(round(left + min(width, max(0, (t - start) * scale))) for t in self.bounds())
+
+    def handle_at(self, pos):
+        if not self.maximum() or pos.y() < 33:
+            return None
+        a, b = self.handles()
+        x = pos.x()
+        if min(abs(x - a), abs(x - b)) <= 12:
+            return 0 if x <= (a + b) / 2 else 1
+        return None
+
+    def move_edge(self, x):
+        a, b = self.bounds()
+        t = min(self.maximum() / 1000, max(0, self.time_at(x)))
+        if self.range_edge == 0:
+            a = min(t, round(b - 0.001, 3))
+        else:
+            b = max(t, round(a + 0.001, 3))
+        if self.preview == (a, b):
             return
+        self.preview = (a, b)
+        self.ui.damage_range_label.setText(
+            f"傷害範圍：{self.ui._format_playback_time(a)} ～ {self.ui._format_playback_time(b)}")
+        # 合併同一輪事件中的滑鼠移動，持續拖曳時也會繪製最新位置。
+        if not self.preview_timer.isActive():
+            self.preview_timer.start(0)
+        self.update()
+
+    def refresh_preview(self):
+        if self.preview is None:
+            return
+        if self.preview_rows is None:
+            self.preview_rows = self.ui._prepare_timed_damage_rows(self.ui._range_source)
+        self.ui.set_damage_range(*self.preview, preview_rows=self.preview_rows)
+        self.update()
+
+    def paint_selection(self, p):
+        left, width, *_ = self.overview()
+        a, b = self.handles()
+        y = self.height() - 9
+        p.setPen(QPen(QColor(255, 255, 255, 65), 2))
+        p.drawLine(round(left), y, round(left + width), y)
+        p.setPen(QPen(QColor("#fafafa"), 2))
+        p.drawLine(a, y, b, y)
+        for edge, x in enumerate((a, b)):
+            grip = QRectF(x - 10 if edge == 0 else x, y - 7, 10, 14)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#ffffff"))
+            p.drawRoundedRect(grip, 2, 2)
+            p.setPen(QColor("#444b57"))
+            p.drawLine(round(grip.center().x()), y - 4, round(grip.center().x()), y + 4)
+
+    def begin(self, x):
+        self.drag_view = self.view()
+        self.setSliderDown(True)
+        self.scrub(x)
+
+    def finish(self, x):
+        self.scrub(x)
+        self.drag_view = None
+        self.setSliderDown(False)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.range_edge = self.handle_at(event.position())
+            if self.range_edge is not None:
+                self.drag_view = self.overview()
+                self.press_x = event.position().x()
+                self.ui.pause_damage_playback()
+                self.ui.damage_playback_seek_timer.stop()
+                self.ui._playback_pending_seek_sec = None
+                return
+            self.begin(event.position().x())
+
+    def mouseMoveEvent(self, event):
+        if self.range_edge is not None:
+            self.move_edge(event.position().x())
+        elif self.drag_view is not None:
+            self.scrub(event.position().x())
+        else:
+            self.setCursor(Qt.SizeHorCursor if self.handle_at(event.position()) is not None
+                           else Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.drag_view is not None:
+            if self.range_edge is not None:
+                if self.preview or event.position().x() != self.press_x:
+                    self.move_edge(event.position().x())
+                bounds = self.preview
+                self.preview_timer.stop()
+                self.preview_rows = None
+                self.range_edge = self.drag_view = self.preview = None
+                if bounds is not None:
+                    self.ui.set_damage_range(*bounds)
+                return
+            self.finish(event.position().x())
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() >= 33:
+            self.ui.clear_damage_time_range()
+        else:
+            self.mousePressEvent(event)
+
+    def wheelEvent(self, event):
+        if self.ui.tabs.currentIndex() != 0 or self.ui.canvas.time_axis is None:
+            event.ignore()
+            return
+        left, width, start, end = self.view()
+        fraction = min(1, max(0, (event.position().x() - left) / max(1, width)))
+        focus = start + fraction * (end - start)
+        scale = 1.2 ** (-event.angleDelta().y() / 120)
+        self.ui.set_time_view(focus + (start - focus) * scale, focus + (end - focus) * scale)
+        self.ui.canvas.draw_idle()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#191c22"))
+        left, width, start, end = self.view()
+        if end <= start or width < 1:
+            return
+        scale = width / (end - start)
+        raw = (96 if scale > 70 else 68) / scale
+        unit = 10 ** math.floor(math.log10(raw))
+        step = next(n * unit for n in (1, 2, 5, 10) if n * unit >= raw)
+        minor = step / 5
+        font = p.font()
+        font.setPixelSize(11)
+        p.setFont(font)
+        sec = self.value() / 1000
+        if left >= 132:
+            p.setPen(QColor("#ff777e"))
+            p.drawText(QRectF(0, 0, left - 35, self.height()), Qt.AlignCenter,
+                       self.ui._format_playback_time(sec))
+        for i in range(math.ceil(start / minor), math.floor(end / minor) + 1):
+            t = i * minor
+            x = round(left + (t - start) * scale)
+            major = i % 5 == 0
+            p.setPen(QColor("#c2c9d3" if major else "#606a78"))
+            p.drawLine(x, 0, x, 10 if major else 5)
+            if major:
+                label = self.ui._format_playback_time(t)
+                if step >= 1:
+                    label = label.split(".")[0]
+                w = p.fontMetrics().horizontalAdvance(label)
+                p.drawText(max(2, min(self.width() - w - 2, x - w // 2)), 27, label)
+        self.paint_selection(p)
+        if start <= sec <= end:
+            x = round(left + (sec - start) * scale)
+            p.setPen(QPen(QColor("#ff5059"), 2))
+            p.drawLine(x, 0, x, 14)
+            p.setBrush(QColor("#ff5059"))
+            p.drawPolygon([QPoint(x-6, 1), QPoint(x+6, 1), QPoint(x+6, 6),
+                           QPoint(x, 12), QPoint(x-6, 6)])
+
+
+class ReplayCanvas(FigureCanvas):
+    time_axis = None
+    scrubbing = False
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.time_axis is not None and self.ruler.maximum():
+            p = QPainter(self)
+            self.paint_timeline(p, self.height())
+            p.end()
+
+    def paint_timeline(self, p, height):
+        ax = self.time_axis
+        if ax is None or not self.ruler.maximum():
+            return
+        start, end = ax.get_xlim()
+        sec = self.ruler.value() / 1000
+        ratio = self.devicePixelRatioF()
+        top = round(height - ax.bbox.y1 / ratio)
+        if start <= sec <= end:
+            x = round(ax.transData.transform((sec, 0))[0] / ratio)
+            p.setPen(QPen(QColor("#ff5059"), 1.5))
+            p.drawLine(x, top, x, height)
+
+    def mousePressEvent(self, event):
+        ax = self.time_axis
+        if event.button() == Qt.LeftButton and ax is not None and self.ruler.maximum():
+            x, y = self.mouseEventCoords(event.position())
+            if ax.bbox.x0 <= x <= ax.bbox.x1 and y <= ax.bbox.y1:
+                self.scrubbing = True
+                self.ruler.begin(event.position().x())
+                return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self._right_pan:
-            self._pan_motion(event)
+        if self.scrubbing:
+            self.ruler.scrub(event.position().x())
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if self._right_pan:
-            self._right_pan = False
-            self._pan_end(event)
+        if self.scrubbing and event.button() == Qt.LeftButton:
+            self.scrubbing = False
+            self.ruler.finish(event.position().x())
             return
         super().mouseReleaseEvent(event)
 
 
-class LeftButtonPan:
+class ChartPan:
     def __init__(self, canvas, toolbar):
         self.canvas = canvas
         self.toolbar = toolbar
-        self.is_panning = False
-        self.enabled = True
+        self.pan_button = None
+        self.time_pan = None
 
         # 綁定 canvas 事件
         canvas.mpl_connect("button_press_event", self.on_press)
@@ -225,28 +570,39 @@ class LeftButtonPan:
         canvas.mpl_connect("button_release_event", self.on_release)
 
     def on_press(self, event):
-        if not self.enabled:
+        if self.pan_button is not None or self.canvas.scrubbing:
             return
-        if event.button == 1 and event.inaxes:
-            self.is_panning = True
+        time_chart = self.canvas.time_axis is not None
+        if event.inaxes and event.button in ((2, 3) if time_chart else (1,)):
+            self.pan_button = event.button
+            self.time_pan = None
+            if time_chart:
+                # 只改時間範圍，避免平移時重新換算傷害零點與狀態列位置。
+                ax = event.inaxes
+                self.time_pan = (ax, event.x, *ax.get_xlim())
+                return
             # Matplotlib 3.8 新名稱：press_pan
             self.toolbar.press_pan(event)
 
     def on_move(self, event):
-        if not self.enabled:
-            return
-        if self.is_panning:
+        if self.pan_button is not None:
+            if self.time_pan is not None:
+                ax, origin, left, right = self.time_pan
+                if ax in self.canvas.figure.axes:
+                    shift = (origin - event.x) * (right - left) / max(1, ax.bbox.width)
+                    self.toolbar.parent().set_time_view(left + shift, right + shift)
+                    self.canvas.draw_idle()
+                return
             # Matplotlib 3.8 新名稱：drag_pan
             self.toolbar.drag_pan(event)
 
     def on_release(self, event):
-        if not self.enabled:
-            self.is_panning = False
-            return
-        if event.button == 1 and self.is_panning:
+        if self.pan_button is not None and event.button == self.pan_button:
             # Matplotlib 3.8 新名稱：release_pan
-            self.toolbar.release_pan(event)
-            self.is_panning = False
+            if self.time_pan is None:
+                self.toolbar.release_pan(event)
+            self.time_pan = None
+            self.pan_button = None
 
 
 class DamageHUD(QWidget):
@@ -664,8 +1020,7 @@ def _load_efst_metadata(efst_ids_path="data/EFSTIDs.lua",
     metadata = {
         status_id: {
             "id": status_id,
-            # 只有 stateiconinfo.lua 的 COLOR_TITLE_BUFF 才算顯示名稱。
-            # 找不到標題時保持空字串，UI 僅顯示狀態 ID。
+            # 未取得標題或手動對照時，UI 僅顯示狀態 ID。
             "name": "",
             "efst_name": efst_name,
             "descript": [],
@@ -713,6 +1068,12 @@ def _load_efst_metadata(efst_ids_path="data/EFSTIDs.lua",
         info["descript"] = descriptions
         if title:
             info["name"] = title
+
+    # 重播中確認的魔物狀態名稱，歷程與圖表共用，保留原始 EFST 與描述。
+    for status_id, name in {1339: "殺戮光環", 713: "極限痛苦"}.items():
+        metadata.setdefault(status_id, {
+            "id": status_id, "efst_name": f"UNKNOWN_EFST_{status_id}", "descript": [],
+        })["name"] = name
 
     # 清掉同路徑的舊 mtime 快取，避免資料檔重載後累積。
     for old_key in list(_EFST_METADATA_CACHE):
@@ -3317,50 +3678,19 @@ def _minimap_process_put_fifo(q, item):
         return False
 
 
-def minimap_compute_process_main(source_queue, request_queue, result_queue):
-    """v2.19: 獨立 process 小地圖計算迴圈。
-
-    sources 只在 RRF 資料更新時傳一次；正常播放的 frame request 嚴格 FIFO。
-    不再使用 latest-only：每個已送入的 Replay frame 都會依序計算、依序回傳。
-    """
+def minimap_compute_process_main(request_queue, result_queue):
+    """同一條 FIFO 依序處理資料與畫面，避免新畫面先於對應資料送達。"""
     engine = MiniMapReplayEngine()
-    running = True
-    while running:
-        # source 更新優先，並只吃最新一份。
-        latest_source = None
+    while True:
         try:
-            while True:
-                latest_source = source_queue.get_nowait()
-        except queue.Empty:
-            pass
-        if latest_source is not None:
-            if latest_source.get("cmd") == "stop":
-                break
-            engine.set_sources(latest_source)
-
-        try:
-            req = request_queue.get(timeout=0.02)
-        except queue.Empty:
-            continue
+            req = request_queue.get()
         except (EOFError, OSError):
             break
-
-        # v2.19：正常回放不得丟 frame。
-        # 只取這一筆 request，下一筆留在 FIFO queue 等下一輪處理。
         if req.get("cmd") == "stop":
             break
-
-        # request 若已經是更新後 source，但 source queue 尚未 drain，再補一次。
-        latest_source = None
-        try:
-            while True:
-                latest_source = source_queue.get_nowait()
-        except queue.Empty:
-            pass
-        if latest_source is not None:
-            if latest_source.get("cmd") == "stop":
-                break
-            engine.set_sources(latest_source)
+        if req.get("cmd") == "sources":
+            engine.set_sources(req)
+            continue
 
         try:
             result = engine.compute(req)
@@ -3381,6 +3711,15 @@ class GATMiniMapWidget(QWidget):
         super().__init__(parent)
         self.setMinimumSize(360, 360)
         self.setMouseTracking(True)
+        self.ground_timeline = GroundSkillTimeline()
+        self.show_ground_skills = True
+        self._ground_cache_key = None
+        self._ground_tags = {}
+        self._flash_effect = None
+        self._flash_ticks = 0
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setInterval(300)
+        self._flash_timer.timeout.connect(self._advance_ground_flash)
         self.gat = None
         self.map_image = None
         self.units = []
@@ -3447,6 +3786,7 @@ class GATMiniMapWidget(QWidget):
         )
 
     def clear_map(self):
+        self._reset_ground_tags()
         self.gat = None
         self.map_image = None
         self.units = []
@@ -3467,6 +3807,7 @@ class GATMiniMapWidget(QWidget):
         self.update()
 
     def set_gat(self, gat):
+        self._reset_ground_tags()
         self.gat = gat
         self.map_image = self._build_map_image(gat) if gat else None
         # 切圖時上一張地圖的傷害箭頭不能殘留到新 GAT。
@@ -3766,6 +4107,118 @@ class GATMiniMapWidget(QWidget):
         sy = top + (1.0 - float(y) / mh) * dh
         return sx, sy
 
+    def set_show_ground_skills(self, enabled):
+        self.show_ground_skills = enabled
+        self._reset_ground_tags()
+        self.update()
+
+    def _reset_ground_tags(self):
+        self._ground_tags.clear()
+        self._flash_timer.stop()
+        self._flash_effect = None
+        self._ground_cache_key = None
+        self.unsetCursor()
+        self.setToolTip("")
+
+    def _ground_tag_at(self, pos):
+        return next((key for key, box in self._ground_tags.items() if box.contains(pos)), None)
+
+    def _advance_ground_flash(self):
+        self._flash_ticks -= 1
+        if self._flash_ticks <= 0:
+            self._flash_timer.stop()
+            self._flash_effect = None
+        self.update()
+
+    def _draw_ground_skills(self, painter, rect, visible):
+        cells = self.ground_timeline.at(self.current_sec)
+        if not cells or visible.isEmpty():
+            return set()
+        # 地板效果只在封包、視角或尺寸改變時重畫，人物仍可逐幀移動。
+        flash = self._flash_effect if self._flash_effect is not None and self._flash_ticks % 2 else None
+        key = (self.ground_timeline, self.ground_timeline.cursor, rect, self.size(),
+               self.gat["width"], self.gat["height"], flash)
+        if key != self._ground_cache_key:
+            image = QImage(self.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            with QPainter(image) as layer:
+                self._ground_legend = self._paint_ground_tiles(layer, rect, visible, cells, flash)
+            self._ground_image = image
+            self._ground_cache_key = key
+        painter.drawImage(0, 0, self._ground_image)
+        return self._ground_legend
+
+    def _paint_ground_tiles(self, painter, rect, visible, cells, flash):
+        dx, dy = rect[2] / self.gat["width"], rect[3] / self.gat["height"]
+        shown = set()
+        painter.setClipRect(visible)
+        for (x, y), effects in cells.items():
+            sx, sy = self._unit_to_screen(x, y, rect)
+            tile = QRectF(sx - dx / 2, sy - dy / 2, dx, dy)
+            if not tile.intersects(visible):
+                continue
+            shown.update(effects)
+            highlighted = flash in effects
+            if highlighted:
+                painter.fillRect(tile, QColor(255, 240, 90, 225))
+                effects = (flash,)
+            else:
+                # 同格多種效果並排分色，避免後畫的範圍蓋掉先前的紋章。
+                stripe = dx / len(effects)
+                for i, effect in enumerate(effects):
+                    color = QColor(ground_effect_style(effect, skill_name_map)[1])
+                    color.setAlpha(185 if effect == 126 else 115)
+                    painter.fillRect(QRectF(tile.left() + i * stripe, tile.top(), stripe, dy), color)
+            for neighbor, line in (
+                ((x - 1, y), (tile.topLeft(), tile.bottomLeft())),
+                ((x + 1, y), (tile.topRight(), tile.bottomRight())),
+                ((x, y + 1), (tile.topLeft(), tile.topRight())),
+                ((x, y - 1), (tile.bottomLeft(), tile.bottomRight())),
+            ):
+                adjacent = cells.get(neighbor, ())
+                for effect in reversed(effects):
+                    if effect not in adjacent:
+                        edge = "#533A05" if highlighted else ground_effect_style(effect, skill_name_map)[1]
+                        painter.setPen(QPen(QColor(edge), 2 if highlighted else 1.5))
+                        painter.drawLine(*line)
+                        break
+        # 相鄰或重疊的同技能仍各有中心。只為有半徑的落點補內界，
+        # 逐格回報的元素領域則保留整片外框。
+        painter.setBrush(Qt.NoBrush)
+        for effect, x, y, radius in set(self.ground_timeline.active.values()):
+            if not radius or effect not in shown or (flash is not None and effect != flash):
+                continue
+            if not any(effect in cells.get(point, ()) for point in (
+                (x - radius - 1, y), (x + radius + 1, y),
+                (x, y - radius - 1), (x, y + radius + 1),
+            )):
+                continue
+            sx, sy = self._unit_to_screen(x, y, rect)
+            half = radius + .5
+            painter.setPen(QPen(QColor("#533A05" if flash else "#343444"), 1, Qt.DashLine))
+            painter.drawRect(QRectF(sx - dx * half, sy - dy * half, dx * half * 2, dy * half * 2))
+        return shown
+
+    def _draw_ground_legend(self, painter, effects):
+        painter.save()
+        fm = painter.fontMetrics()
+        x, y, height = 8, 8, fm.height() + 8
+        for effect in sorted(effects):
+            name, color = ground_effect_style(effect, skill_name_map)
+            width = fm.horizontalAdvance(name) + 30
+            if x + width > self.width() - 8:
+                x, y = 8, y + height + 4
+            box = QRectF(x, y, width, height)
+            self._ground_tags[effect] = box
+            painter.setPen(QPen(QColor("#FFE45D"), 2) if effect == self._flash_effect else Qt.NoPen)
+            painter.setBrush(QColor(18, 20, 29, 222))
+            painter.drawRoundedRect(box, 4, 4)
+            painter.fillRect(x + 7, y + (height - 10) // 2, 10, 10, QColor(color))
+            painter.setPen(QColor("#F4F6FA"))
+            painter.drawText(x + 22, y + 4 + fm.ascent(), name)
+            x += width + 4
+        painter.restore()
+
 
     def _render_damage_overlay(self, rect):
         """v2.15：把箭頭/傷害文字一次畫到透明 QImage；一般 60FPS frame 只貼快取。"""
@@ -4031,6 +4484,7 @@ class GATMiniMapWidget(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
+        self._ground_tags.clear()
         painter.setRenderHint(QPainter.Antialiasing, False)
         painter.fillRect(self.rect(), QColor(28, 28, 28))
 
@@ -4059,6 +4513,8 @@ class GATMiniMapWidget(QWidget):
             source_rect = QRectF(src_left, src_top, src_width, src_height)
             painter.drawImage(visible, self.map_image, source_rect)
         painter.restore()
+
+        ground_effects = self._draw_ground_skills(painter, rect, visible) if self.show_ground_skills else ()
 
         # v2.15：傷害 overlay 與人物渲染解耦。人物可 60 FPS；箭頭/文字只有
         # 傷害資料更新、縮放/平移/尺寸改變時才重建，其餘 frame 直接貼透明快取。
@@ -4191,6 +4647,10 @@ class GATMiniMapWidget(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(QColor(210, 210, 210), 1))
         painter.drawRect(int(left), int(top), max(1, int(dw)), max(1, int(dh)))
+        if self._flash_effect is not None and self._flash_effect not in ground_effects:
+            self._reset_ground_tags()
+        if ground_effects:
+            self._draw_ground_legend(painter, ground_effects)
 
     def wheelEvent(self, event):
         # 滾輪以游標位置為中心縮放。
@@ -4203,6 +4663,19 @@ class GATMiniMapWidget(QWidget):
 
     def mousePressEvent(self, event):
         pos = event.position()
+        if event.button() == Qt.LeftButton:
+            effect = self._ground_tag_at(pos)
+            if effect is not None:
+                if self._flash_effect == effect:
+                    self._flash_timer.stop()
+                    self._flash_effect = None
+                else:
+                    self._flash_effect = effect
+                    self._flash_ticks = 7
+                    self._flash_timer.start()
+                self.update()
+                event.accept()
+                return
         if event.button() == Qt.RightButton:
             hit = self._hit_test_unit(pos)
             if hit is not None:
@@ -4241,13 +4714,32 @@ class GATMiniMapWidget(QWidget):
             event.accept()
             return
 
-        # v2.24：標記資訊改成 hover Tooltip，不再占用小地圖上方常駐文字。
-        # hit = self._hit_test_unit(event.position())
-        # if hit is not None:
-        #     self.setToolTip(self._unit_hover_tooltip(hit))
-        # else:
-        #     self.setToolTip(self._default_hover_tooltip)
-        # super().mouseMoveEvent(event)
+        tooltip = ""
+        tag = self._ground_tag_at(event.position())
+        if tag is not None:
+            self.setCursor(Qt.PointingHandCursor)
+            self.setToolTip(f"{ground_effect_description(tag, skill_name_map)}：點擊閃爍範圍，再點一次停止")
+            return
+        self.unsetCursor()
+        if self.show_ground_skills and self.gat:
+            left, top, dw, dh = self._map_rect()
+            if dw > 0 and dh > 0:
+                x = math.floor((event.position().x() - left) * self.gat["width"] / dw + .5)
+                y = math.floor((1 - (event.position().y() - top) / dh) * self.gat["height"] + .5)
+                effects = self.ground_timeline.at(self.current_sec).get((x, y), ())
+                if effects:
+                    lines = [f"座標 ({x}, {y})"]
+                    for effect, cx, cy, radius in sorted(set(self.ground_timeline.active.values())):
+                        if max(abs(x - cx), abs(y - cy)) > radius:
+                            continue
+                        name = ground_effect_description(effect, skill_name_map)
+                        if radius:
+                            size = 2 * radius + 1
+                            name += f"　中心 ({cx}, {cy})　{size}×{size} 格"
+                        lines.append(name)
+                    tooltip = "\n".join(lines)
+        self.setToolTip(tooltip)
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() in (Qt.RightButton, Qt.MiddleButton) and self._panning:
@@ -4302,6 +4794,10 @@ class GATMiniMapWindow(QWidget):
         self.show_skill_name_checkbox = QCheckBox("顯示技能名稱")
         self.show_skill_name_checkbox.setChecked(False)
         top.addWidget(self.show_skill_name_checkbox)
+        self.ground_checkbox = QCheckBox("地板技能")
+        self.ground_checkbox.setChecked(True)
+        self.ground_checkbox.setToolTip("點擊上方技能標籤可閃爍範圍，滑鼠移到格子上可查看重疊效果。")
+        top.addWidget(self.ground_checkbox)
         layout.addLayout(top)
 
         # v2.22：Replay 控制列移到小地圖上方。
@@ -4365,6 +4861,7 @@ class GATMiniMapWindow(QWidget):
         self.selected_label.hide()
 
         self.map_widget = GATMiniMapWidget(self)
+        self.ground_checkbox.toggled.connect(self.map_widget.set_show_ground_skills)
         layout.addWidget(self.map_widget, 1)
 
         if parent:
@@ -4397,11 +4894,10 @@ class MainUI(QWidget):
         self.rrf_worker = None
         self.rrf_reader = None   # RRFIncrementalReader，跨更新保留 packet cursor
         self.mouse_paused = False
-        self.current_chart_mode = "bar"   # bar / line / stairs
+        self.current_chart_mode = "bar"   # bar / line / stacked / stairs
         self.chart_status_text = "尚未載入資料"
         # v1.4：時間區間圈選。使用 replay 絕對秒數，避免切換圖表後座標基準改變。
         self.damage_time_range = None        # None 或 (start_sec, end_sec)
-        self._span_selector = None
 
         # v2.0：全介面 Replay 線性播放。
         # 滑桿使用「相對於目前可播放範圍起點」的毫秒值，避免長 Replay 的絕對秒數
@@ -4422,7 +4918,6 @@ class MainUI(QWidget):
         self._playback_resume_after_seek = False
         # v2.1：滑桿拖曳時即時更新全介面；用短節流避免高速拖曳造成 UI 重算塞車。
         self._playback_pending_seek_sec = None
-        self._playback_last_live_seek_sec = None
         self.hud = DamageHUD()
         self.hud.hide()
         super().__init__()
@@ -4442,6 +4937,10 @@ class MainUI(QWidget):
         from collections import defaultdict
         self.ground_history = defaultdict(list)   # 取代 merge_with_true_sid 裡的區域變數
         self.raw_data = []
+        self.target_statuses = {}
+        self.monster_visibility_gaps = {}
+        self.monster_fields = {}
+        self.target_status_markers = {}
         self.parsed_data = []
         self.drop_data = []
         self.current_drop_data = []
@@ -4478,12 +4977,12 @@ class MainUI(QWidget):
         # v2.16：延續小地圖計算 process + 傷害 overlay 快取，並支援可選的 damage==0 攻擊事件。
         self._minimap_compute_ctx = None
         self._minimap_compute_process = None
-        self._minimap_source_queue = None
         self._minimap_request_queue = None
         self._minimap_result_queue = None
         self._minimap_compute_source_version = 0
         self._minimap_compute_request_seq = 0
         self._minimap_last_applied_seq = -1
+        self._minimap_wait_since = None
         self._minimap_async_ready = False
         self._minimap_async_last_error = ""
         # v2.15：位置快照 60FPS，但傷害資料/overlay 只約 10FPS 更新。
@@ -4522,6 +5021,14 @@ class MainUI(QWidget):
         self.stop_btn.setFixedWidth(200)
         self.stop_btn.clicked.connect(self.stop_update)
         btn_layout.addWidget(self.stop_btn)
+        self.monster_info_btn = QPushButton("怪物情報")
+        self.monster_info_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.monster_info_btn.hide()
+        self.monster_info_btn.clicked.connect(self.show_monster_info)
+        btn_layout.addWidget(self.monster_info_btn)
+        self.monster_info_rows = []
+        self.monster_info_dialog = None
+
         # 所有 QCheckBox 選項集中到彈出視窗，主畫面只保留一個設定按鈕。
         self.options_btn = QPushButton("選項設定")
         self.options_btn.setFixedWidth(100)
@@ -4570,7 +5077,7 @@ class MainUI(QWidget):
 
         # 攻方 SID 篩選
         interval_layout.addWidget(QLabel("篩選攻方："))
-        self.sid_filter = QComboBox()
+        self.sid_filter = ActorFilterBox()
         self._orig_sid_showPopup = self.sid_filter.showPopup
         self._orig_sid_hidePopup = self.sid_filter.hidePopup
         self.sid_filter.showPopup = self.on_sid_popup_open
@@ -4582,7 +5089,7 @@ class MainUI(QWidget):
 
         # 受方 DID 篩選
         interval_layout.addWidget(QLabel("篩選魔物："))
-        self.did_filter = QComboBox()
+        self.did_filter = ActorFilterBox()
         self._orig_did_showPopup = self.did_filter.showPopup
         self._orig_did_hidePopup = self.did_filter.hidePopup
         self.did_filter.showPopup = self.on_did_popup_open
@@ -4612,27 +5119,26 @@ class MainUI(QWidget):
 
         layout.addLayout(interval_layout)
 
-        # ===== v2.20：全域 Replay 時間軸 =====
-        # 快進/快退獨立一列，時間軸本身維持較寬。
-        jump_row = QHBoxLayout()
-        jump_row.addWidget(QLabel("快速跳轉："))
-        for text, delta in (("−1分", -60.0), ("−10秒", -10.0), ("−1秒", -1.0),
+        # 時間尺與播放控制共用一個面板，切換分頁時一起移動。
+        self.timeline_panel = QWidget()
+        timeline_layout = QVBoxLayout(self.timeline_panel)
+        timeline_layout.setContentsMargins(0, 0, 0, 0)
+        timeline_layout.setSpacing(3)
+        playback_row = QHBoxLayout()
+        playback_row.setSpacing(4)
+        self.damage_playback_btn = QPushButton("播放")
+        self.damage_playback_btn.setFixedWidth(82)
+        self.damage_playback_btn.clicked.connect(self.toggle_damage_playback)
+        for text, delta in (("-1分", -60.0), ("-10秒", -10.0), ("-1秒", -1.0),
                             ("+1秒", 1.0), ("+10秒", 10.0), ("+1分", 60.0)):
+            if delta == 1:
+                playback_row.addWidget(self.damage_playback_btn)
             btn = QPushButton(text)
             btn.setFixedWidth(58)
             btn.clicked.connect(lambda _checked=False, d=delta: self.jump_damage_playback(d))
-            jump_row.addWidget(btn)
-        jump_row.addStretch(1)
-        layout.addLayout(jump_row)
+            playback_row.addWidget(btn)
 
-        playback_row = QHBoxLayout()
-        playback_row.addWidget(QLabel("Replay時間："))
-
-        self.damage_playback_btn = QPushButton("▶ 播放")
-        self.damage_playback_btn.setFixedWidth(82)
-        self.damage_playback_btn.clicked.connect(self.toggle_damage_playback)
-        playback_row.addWidget(self.damage_playback_btn)
-
+        playback_row.addSpacing(10)
         playback_row.addWidget(QLabel("倍速："))
         from PySide6.QtWidgets import QDoubleSpinBox, QAbstractSpinBox
         self.damage_playback_speed_input = QDoubleSpinBox()
@@ -4651,21 +5157,26 @@ class MainUI(QWidget):
         self.damage_playback_show_all_btn.clicked.connect(self.show_all_damage_history)
         playback_row.addWidget(self.damage_playback_show_all_btn)
 
-        self.damage_playback_slider = QSlider(Qt.Horizontal)
+        self.damage_playback_slider = ReplayRuler(self)
+        self._time_view = None
+        self._timeline_data = None
+        self._range_source = []
+        self._packet_end_sec = 0
         self.damage_playback_slider.setRange(0, 0)
         self.damage_playback_slider.setSingleStep(100)
         self.damage_playback_slider.setPageStep(1000)
         self.damage_playback_slider.sliderPressed.connect(self.on_damage_playback_slider_pressed)
         self.damage_playback_slider.valueChanged.connect(self.on_damage_playback_slider_value_changed)
         self.damage_playback_slider.sliderReleased.connect(self.on_damage_playback_slider_released)
-        playback_row.addWidget(self.damage_playback_slider, 1)
+        playback_row.addStretch(1)
 
         self.damage_playback_time_label = QLabel("00:00:00.000 / 00:00:00.000")
         self.damage_playback_time_label.setMinimumWidth(210)
         self.damage_playback_time_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         playback_row.addWidget(self.damage_playback_time_label)
 
-        layout.addLayout(playback_row)
+        timeline_layout.addWidget(self.damage_playback_slider)
+        timeline_layout.addLayout(playback_row)
 
         # 10 FPS 更新整個介面。播放時間仍以 perf_counter 計算，因此不因 UI 忙碌累積誤差。
         # 100 ms 也正好對應短區間圖表的 0.1 秒粒度。
@@ -4706,6 +5217,7 @@ class MainUI(QWidget):
         # 設置 Tabs
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
+        self._replay_layout = layout
 
 
 
@@ -4718,33 +5230,42 @@ class MainUI(QWidget):
 
         self.btn_bar = QPushButton("顯示區間總傷害")
         self.btn_line = QPushButton("顯示每秒折線趨勢圖")
+        self.btn_stacked = QPushButton("每秒堆疊長條圖")
+        self.btn_stacked.setToolTip("每根直柱代表該時段的總傷害，各色區塊為不同角色的傷害。")
         self.btn_stairs = QPushButton("顯示每秒階梯圖")
-        self.btn_select_range = QPushButton("圈選秒數")
-        self.btn_select_range.setCheckable(True)
-        self.btn_clear_range = QPushButton("清除圈選")
+        self.btn_clear_range = QPushButton("重設範圍")
+        self.btn_clear_range.setToolTip("將白色拉柄恢復到 0 秒和錄影結尾")
         self.damage_range_label = QLabel("傷害範圍：全部")
 
         self.btn_bar.clicked.connect(self.on_bar_clicked)
         self.btn_line.clicked.connect(self.on_line_clicked)
+        self.btn_stacked.clicked.connect(self.on_stacked_clicked)
         self.btn_stairs.clicked.connect(self.on_stairs_clicked)
-        self.btn_select_range.toggled.connect(self.on_time_select_toggled)
         self.btn_clear_range.clicked.connect(self.clear_damage_time_range)
         self._update_chart_resolution_labels()
 
         btn_box.addWidget(self.btn_bar)
         btn_box.addWidget(self.btn_line)
+        btn_box.addWidget(self.btn_stacked)
         btn_box.addWidget(self.btn_stairs)
-        btn_box.addWidget(self.btn_select_range)
         btn_box.addWidget(self.btn_clear_range)
-        btn_box.addWidget(self.damage_range_label)
         btn_box.addStretch(1)
 
         vbox.addLayout(btn_box)
+        range_box = QHBoxLayout()
+        range_box.addWidget(self.damage_range_label)
+        range_box.addStretch(1)
+        self.damage_total_label = QLabel()
+        self.damage_total_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        range_box.addWidget(self.damage_total_label)
+        vbox.addLayout(range_box)
         # ===========================
 
         # ➊ 圖表區塊
         self.fig = Figure(figsize=(5, 2))
-        self.canvas = FigureCanvas(self.fig)
+        self.canvas = ReplayCanvas(self.fig)
+        self.canvas.ruler = self.damage_playback_slider
+        self.canvas.mpl_connect("draw_event", lambda _: self.damage_playback_slider.update())
         self.canvas.mpl_connect("scroll_event", self.on_scroll)
         # v1.6：圖表寬度改變時重新計算時間刻度密度。
         # 能放得下時優先每 1 秒一個刻度，避免固定稀疏刻度浪費可用寬度。
@@ -4765,12 +5286,23 @@ class MainUI(QWidget):
         self.bar_scrollbar.valueChanged.connect(self.on_bar_scroll_changed)
         self.bar_scrollbar.hide()
         chart_box.addWidget(self.bar_scrollbar)
-        vbox.addLayout(chart_box)
+        self.status_scrollbar = QScrollBar(Qt.Vertical)
+        self.status_scrollbar.setToolTip("捲動查看其他受方狀態")
+        self.status_scrollbar.valueChanged.connect(self._scroll_status_rows)
+        self.status_scrollbar.hide()
+        chart_box.addWidget(self.status_scrollbar)
+        chart_panel = QWidget()
+        self._chart_layout = QVBoxLayout(chart_panel)
+        self._chart_layout.setContentsMargins(0, 0, 0, 0)
+        self._chart_layout.setSpacing(0)
+        self._chart_layout.addLayout(chart_box, 1)
+        self._chart_layout.addWidget(self.timeline_panel)
+        chart_panel.setMinimumHeight(220 + self.timeline_panel.sizeHint().height())
 
         # NavigationToolbar 只保留給既有拖曳邏輯內部使用，不放到 UI。
         # 左下角 Home/Back/Zoom/Save 工具列因此完全隱藏。
-        self.toolbar = MyNavigationToolbar(self.canvas, self)
-        self.left_pan = LeftButtonPan(self.canvas, self.toolbar)
+        self.toolbar = NavigationToolbar(self.canvas, self)
+        self.chart_pan = ChartPan(self.canvas, self.toolbar)
         self.toolbar.hide()
 
         self.draw_empty_chart()
@@ -4787,7 +5319,18 @@ class MainUI(QWidget):
         self.tree_group.itemDoubleClicked.connect(self.on_transform_item_double_clicked)
 
 
-        vbox.addWidget(self.tree_group)
+        self.stats_splitter = QSplitter(Qt.Vertical)
+        self.stats_splitter.setChildrenCollapsible(False)
+        self.stats_splitter.setHandleWidth(8)
+        self.stats_splitter.setStyleSheet("""
+            QSplitter::handle:vertical { background: rgba(140, 150, 165, 90); border-radius: 3px; }
+            QSplitter::handle:vertical:hover { background: #649BD8; }
+        """)
+        self.stats_splitter.addWidget(chart_panel)
+        self.stats_splitter.addWidget(self.tree_group)
+        self.stats_splitter.setSizes([300, 240])
+        self.stats_splitter.handle(1).setToolTip("上下拖曳調整圖表與統計樹的高度")
+        vbox.addWidget(self.stats_splitter, 1)
         # --- 分頁底部按鈕列（水平排列） ---
         btn_row = QHBoxLayout()
         
@@ -4811,6 +5354,7 @@ class MainUI(QWidget):
         btn_row.addWidget(self.toggle_hud_btn)
         
         self.screenshot_btn = QPushButton("截圖此分頁")
+        self.screenshot_btn.setToolTip("展開所有統計項目，將完整圖表和樹狀統計複製到剪貼簿")
         self.screenshot_btn.clicked.connect(self.capture_to_clipboard)
         btn_row.addWidget(self.screenshot_btn)
 
@@ -4829,12 +5373,33 @@ class MainUI(QWidget):
         raw_history_layout.setContentsMargins(4, 4, 4, 4)
         raw_history_layout.setSpacing(4)
 
-        self.table_raw = QTableWidget()
-        self.table_raw.setColumnCount(9)
+        self.table_raw = DamageHistoryTable()
+        self.monster_hp_hits = {}
+        self.table_raw.setColumnCount(11)
         self.table_raw.setHorizontalHeaderLabels([
             "時間戳", "技能名稱", "攻方ID", "受方ID",
-            "傷害", "等級", "次數", "攻擊動作參數", "受擊動作參數"
+            "傷害", "等級", "次數", "攻擊動作參數", "受擊動作參數", "受方狀態", "魔物 HP"
         ])
+        self.table_raw.setColumnHidden(9, True)
+        self.damage_bar_delegate = DamageBarDelegate(self.table_raw)
+        self.table_raw.setItemDelegateForColumn(4, self.damage_bar_delegate)
+        self.hp_bar_delegate = DamageBarDelegate(self.table_raw)
+        self.hp_bar_delegate.maximum = 1
+        self.hp_bar_delegate.bar_color = QColor(232, 55, 62, 128)
+        self.table_raw.setItemDelegateForColumn(10, self.hp_bar_delegate)
+        self.table_raw.horizontalHeaderItem(4).setToolTip(
+            "底色長度代表這筆傷害占目前篩選區間最高單筆傷害的比例。"
+        )
+        self.table_raw.horizontalHeader().moveSection(9, 5)
+        self.table_raw.horizontalHeader().moveSection(10, 5)
+        self.table_raw.setColumnHidden(10, True)
+        self.table_raw.horizontalHeaderItem(10).setToolTip(
+            "同一魔物在傷害前後 2 秒內回報的 HP，優先對應回報前的傷害。\n"
+            "「約」表示血條每格 5% 的概略回報。移至數值可查看回報時間。"
+        )
+        self.table_raw.horizontalHeaderItem(9).setToolTip(
+            "受擊當下的狀態。紋章依魔物位置及施放範圍判定。空白表示沒有可列出的狀態。"
+        )
         self.table_raw.horizontalHeaderItem(7).setToolTip(
             "傷害封包 attackMT 原值。一般時間值以毫秒表示；-1 顯示為 0，其餘負值保留封包原值。實際連續攻擊間隔請依時間戳計算。"
         )
@@ -5024,6 +5589,61 @@ class MainUI(QWidget):
         close_btn = QPushButton("關閉", self.options_dialog)
         close_btn.clicked.connect(self.options_dialog.accept)
         vbox.addWidget(close_btn)
+
+    def _update_monster_info(self, packets):
+        # ZC_MONSTER_INFO 只提供魔物種類 ID，沒有個體 AID。
+        rows = [(p.time_ms, *struct.unpack_from("<3HI4H9B", p.data, 2))
+                for p in packets if p.header == 0x018C and len(p.data) == 29]
+        self.monster_info_btn.setVisible(bool(rows))
+        if rows == self.monster_info_rows:
+            return
+        self.monster_info_rows = rows
+        if self.monster_info_dialog is not None:
+            if not rows:
+                self.monster_info_dialog.hide()
+            elif self.monster_info_dialog.isVisible():
+                self._fill_monster_info()
+
+    def show_monster_info(self):
+        if not self.monster_info_rows:
+            return
+        if self.monster_info_dialog is None:
+            dialog = self.monster_info_dialog = QDialog(self)
+            dialog.setWindowTitle("怪物情報")
+            dialog.resize(600, 640)
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(QLabel("每欄為一次收到的情報，HP 為當時的數值。"))
+            table = self.monster_info_table = QTableWidget()
+            table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            table.verticalHeader().setDefaultSectionSize(27)
+            table.horizontalHeader().setMinimumSectionSize(145)
+            table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            layout.addWidget(table)
+        self._fill_monster_info()
+        self.monster_info_dialog.show()
+        self.monster_info_dialog.raise_()
+
+    def _fill_monster_info(self):
+        table = self.monster_info_table
+        names = {e["job"]: e["name"] for e in self.actor_map_events
+                 if e.get("object_type") == 5 and e.get("job") and e.get("name")}
+        elements = ("無", "水", "地", "火", "風", "毒", "聖", "暗", "念", "不死")
+        races = ("無形", "不死", "動物", "植物", "昆蟲", "魚貝", "惡魔", "人形", "天使", "龍")
+        sizes = ("小型", "中型", "大型")
+        labels = ["魔物名稱", "魔物 ID", "等級", "體型", "HP", "物理防禦", "魔法防禦",
+                  "種族", "屬性（原始值）"] + [f"{e}屬性倍率" for e in elements[1:]]
+        table.setRowCount(len(labels))
+        table.setVerticalHeaderLabels(labels)
+        table.setColumnCount(len(self.monster_info_rows))
+        for col, (ms, job, level, size, hp, defense, race, mdef, element, *rates) in enumerate(self.monster_info_rows):
+            table.setHorizontalHeaderItem(col, QTableWidgetItem(self.ms_to_timestamp(ms)))
+            values = [names.get(job, "未知魔物"), job, level, sizes[size] if size < len(sizes) else size,
+                      f"{hp:,}", defense, mdef, races[race] if race < len(races) else race,
+                      f"{elements[element % 10]}（{element}）", *(f"{v}%" for v in rates)]
+            for row, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(row, col, item)
 
     def show_options_dialog(self):
         """開啟集中設定視窗；各勾選狀態會持續保留。"""
@@ -5222,9 +5842,19 @@ class MainUI(QWidget):
         self.first_full_parse_done = False
 
         if clear_data:
+            self._update_monster_info(())
+            self.monster_hp_hits = {}
+            self._reset_timeline_selection()
+            self._timeline_data = None
+            self._range_source = []
+            self._packet_end_sec = 0
             from collections import defaultdict
             self.ground_history = defaultdict(list)
             self.raw_data = []
+            self.target_statuses = {}
+            self.monster_visibility_gaps = {}
+            self.monster_fields = {}
+            self.target_status_markers = {}
             self.parsed_data = []
             self.drop_data = []
             self.current_drop_data = []
@@ -5234,6 +5864,7 @@ class MainUI(QWidget):
             self.did_name_source = {}
             self.self_sid = 0
             self.actor_map_events = []
+            self.minimap_widget.ground_timeline = GroundSkillTimeline()
             self._minimap_loaded_map_name = ""
             self._minimap_active_map_name = ""
             self._reset_minimap_replay_state()
@@ -5339,7 +5970,42 @@ class MainUI(QWidget):
 
 
     def show_raw_context_menu(self, pos):
-        self.show_table_context_menu(self.table_raw, pos)
+        table = self.table_raw
+        item = table.itemAt(pos)
+        sec = self.timestamp_to_float_seconds(item.text()) if item and item.column() == 0 else None
+        if sec is None or not 0 <= sec <= self.damage_playback_range_end:
+            self.show_table_context_menu(table, pos)
+            return
+
+        # 選單開啟期間播放可能繼續，先記住右鍵點到的時間。
+        start, end = self.damage_playback_slider.bounds()
+        menu = QMenu(table)
+        first = menu.addAction("設為範圍起點（前拉桿）")
+        last = menu.addAction("設為範圍終點（後拉桿）")
+        first.setEnabled(sec < end)
+        last.setEnabled(sec > start)
+        playhead = menu.addAction("時間軸定位（紅色播放線）")
+        menu.addSeparator()
+        copy = menu.addAction("複製 (Ctrl+C)")
+        action = menu.exec(table.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+        if action == first:
+            self.set_damage_range(sec, end)
+        elif action == last:
+            self.set_damage_range(start, sec)
+        elif action == playhead:
+            self.pause_damage_playback()
+            self.damage_playback_seek_timer.stop()
+            self._playback_pending_seek_sec = None
+            self._seek_damage_playback(sec)
+            if self._time_view and self.canvas.time_axis is not None:
+                left, right = self._time_view
+                if not left <= sec <= right:
+                    half = (right - left) / 2
+                    self.set_time_view(sec - half, sec + half)
+                    self.canvas.draw_idle()
+        elif action == copy:
+            self.copy_raw_selection_to_clipboard()
         
     def on_drop_item_double_clicked(self, item):
         # 只允許「導航指令」欄位雙擊自動複製
@@ -5468,6 +6134,11 @@ class MainUI(QWidget):
     def on_tab_changed(self, idx):
         # 分頁可動態增減，因此不要再依固定 index 判斷。
         current = self.tabs.widget(idx) if idx >= 0 else None
+        # 統計頁的時間尺貼齊圖表；其他頁面仍可在底部操作同一個播放位置。
+        target = self._chart_layout if idx == 0 else self._replay_layout
+        if target.indexOf(self.timeline_panel) < 0:
+            target.addWidget(self.timeline_panel)
+            self.timeline_panel.show()
         if current is self.table_raw:
             self.update_raw_table()
         elif current is self.table_drop:
@@ -5523,20 +6194,35 @@ class MainUI(QWidget):
         new_xmin = xdata - new_width * x_left_ratio
         new_xmax = xdata + new_width * (1 - x_left_ratio)
 
-        ax.set_xlim(new_xmin, new_xmax)
+        self.set_time_view(new_xmin, new_xmax)
         # v1.6：縮放後依目前可見秒數與實際繪圖寬度重新安排刻度。
         self._apply_adaptive_time_ticks(ax)
         self.canvas.draw_idle()
 
+    def set_time_view(self, left, right):
+        ax = self.canvas.time_axis
+        if ax is None:
+            return
+        start, end = self.damage_time_range or (0, self.damage_playback_range_end)
+        if end <= start:
+            return
+        span = min(end - start, max(0.1, right - left))
+        left = min(max(start, left), end - span)
+        self._time_view = (left, left + span) if span < end - start else None
+        ax.set_xlim(left, left + span)
+
     def on_chart_resize(self, event=None):
         """時間圖尺寸改變時，自動增加/減少 X 軸秒刻度。"""
-        if self.current_chart_mode not in ("line", "stairs"):
+        if self.current_chart_mode not in ("line", "stacked", "stairs"):
             return
         axes = getattr(self.fig, "axes", None) or []
         if not axes:
             return
         for ax in axes:
             self._apply_adaptive_time_ticks(ax)
+        if self.current_chart_mode in ("line", "stacked") and self._peak_layout:
+            self._layout_damage_chart()
+            self._peak_layout(axes[0])
         self.canvas.draw_idle()
 
     def on_bar_scroll_changed(self, value):
@@ -5589,76 +6275,26 @@ class MainUI(QWidget):
             f"{self.format_replay_second(end, True)}"
         )
 
-    def on_time_select_toggled(self, checked):
-        """啟用左鍵拖曳圈選。總傷害圖沒有時間 X 軸，會自動切到階梯圖。"""
-        if checked and self.current_chart_mode == "bar":
-            self.current_chart_mode = "stairs"
-
-        if hasattr(self, "left_pan"):
-            self.left_pan.enabled = not checked
-            self.left_pan.is_panning = False
-
-        self.refresh_chart()
-
-    def setup_damage_span_selector(self, ax):
-        """在時間圖建立 SpanSelector；每次重畫都重綁目前 axes。"""
-        old = getattr(self, "_span_selector", None)
-        if old is not None:
-            try:
-                old.disconnect_events()
-            except Exception:
-                pass
-        self._span_selector = None
-
-        if not getattr(self, "btn_select_range", None):
-            return
-        if not self.btn_select_range.isChecked():
-            return
-        if self.current_chart_mode not in ("line", "stairs"):
-            return
-
-        self._span_selector = SpanSelector(
-            ax,
-            self.on_damage_span_selected,
-            "horizontal",
-            useblit=True,
-            props={"alpha": 0.28, "facecolor": "#66AAFF"},
-            minspan=0.02,
-            interactive=False,
-            drag_from_anywhere=False,
-        )
-
-    def on_damage_span_selected(self, xmin, xmax):
-        if xmin is None or xmax is None:
-            return
-        start, end = sorted((float(xmin), float(xmax)))
-        if not math.isfinite(start) or not math.isfinite(end) or end - start < 0.02:
-            return
-
-        self.damage_time_range = (start, end)
+    def set_damage_range(self, start, end, *, preview_rows=None):
+        """白色拉柄同步設定時間圖與統計範圍，清除先前的滾輪縮放。"""
+        self._time_view = None
+        self.pause_damage_playback()
+        self.damage_playback_seek_timer.stop()
+        self._playback_pending_seek_sec = None
+        self.damage_playback_mode = False
+        self.damage_time_range = None if start <= 0 and end >= round(self.damage_playback_range_end, 3) else (start, end)
         self.update_damage_range_label()
-
-        # v1.8：不要在 Matplotlib SpanSelector 的 onrelease callback 裡同步
-        # clear/rebuild figure。SpanSelector 在 callback 返回後仍會做自己的
-        # release/blit 清理，可能把剛畫好的新圖蓋回舊畫面，造成「還要再點一下
-        # 才重繪」的現象。改成丟回 Qt event loop，等本次 mouse release 完整
-        # 結束後再重算篩選並重畫。
-        if not getattr(self, "_damage_range_refresh_pending", False):
-            self._damage_range_refresh_pending = True
-            QTimer.singleShot(0, self._apply_damage_range_after_span_release)
-
-    def _apply_damage_range_after_span_release(self):
-        self._damage_range_refresh_pending = False
-        self.apply_did_filter()
-        # apply_did_filter -> refresh_chart 已經會重建目前圖表；再排一次 draw_idle
-        # 確保 Qt backend 在這個 event-loop cycle 立即呈現最新 canvas。
-        QTimer.singleShot(0, self.canvas.draw_idle)
-
-    def clear_damage_time_range(self):
-        self.damage_time_range = None
-        self.update_damage_range_label()
+        self.damage_playback_slider.update()
+        if preview_rows is not None:
+            # 拖曳時只重算圖表，放開後再重建歷程、樹狀圖與小地圖。
+            self._timeline_data = [row for t, row in preview_rows if start <= t <= end]
+            self.refresh_chart()
+            return
         if hasattr(self, "current_filtered_data"):
             self.apply_did_filter()
+
+    def clear_damage_time_range(self):
+        self.set_damage_range(0, self.damage_playback_range_end)
 
     def on_transform_item_double_clicked(self, item, column):
         """點擊變身次數彈出視窗"""
@@ -5719,25 +6355,138 @@ class MainUI(QWidget):
         dialog.exec()
 
       
-    def capture_to_clipboard(self):
-        """截圖當前視窗並複製到剪貼簿"""
+    def _expanded_chart_image(self):
+        """額外繪製捲軸外的圖表內容，不改變視窗尺寸或目前的時間範圍。"""
+        width, height = self.canvas.width(), self.canvas.height()
+        if self.current_chart_mode == "bar" and self.bar_scrollbar.isVisible():
+            count = self.bar_scrollbar.maximum() + self.bar_scrollbar.pageStep()
+            height = max(height, 34 * count + 80)
+            fig = Figure(figsize=(width / 100, height / 100), dpi=100)
+            renderer = FigureCanvasAgg(fig)
+            self._plot_damage_bars(fig, self._bar_sorted_sids[:count])
+            fig.subplots_adjust(top=1 - 36 / height, bottom=44 / height)
+            renderer.draw()
+            return QImage(renderer.buffer_rgba(), *renderer.get_width_height(),
+                          QImage.Format_RGBA8888).copy()
+        if not self.status_scrollbar.isVisible() or len(self.fig.axes) != 2:
+            return None
+
+        ax, track = self.fig.axes
+        grid = ax.get_gridspec()
+        rows = len(track.get_yticks())
+        original_size = self.fig.get_size_inches()
+        original_limits = track.get_ylim()
+        original_ratios = grid.get_height_ratios()
+        original_spacing = grid.hspace
+        top, bottom = self.fig.subplotpars.top, self.fig.subplotpars.bottom
+        scale = self.canvas.devicePixelRatioF()
+        plot_height = round(ax.bbox.height / scale)
+        height = plot_height + rows * 20 + 92
         try:
-            screen = QGuiApplication.primaryScreen()
-            if not screen:
-                print("無法取得螢幕")
+            self.fig.set_size_inches(width * scale / self.fig.dpi, height * scale / self.fig.dpi, forward=False)
+            grid.set_height_ratios([plot_height, rows * 20])
+            grid.update(hspace=16 / (height - 92))
+            self.fig.subplots_adjust(top=1 - 34 / height, bottom=50 / height)
+            track.set_ylim(rows, 0)
+            self.canvas.draw()
+            pixels = self.canvas.buffer_rgba()
+            chart = QImage(pixels, pixels.shape[1], pixels.shape[0], QImage.Format_RGBA8888)
+            image = chart.copy() if (chart.width(), chart.height()) == (width, height) else chart.scaled(
+                width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            painter = QPainter(image)
+            self.canvas.paint_timeline(painter, height)
+            painter.end()
+            return image
+        finally:
+            self.fig.set_size_inches(original_size, forward=False)
+            grid.set_height_ratios(original_ratios)
+            grid.update(hspace=original_spacing)
+            self.fig.subplots_adjust(top=top, bottom=bottom)
+            track.set_ylim(original_limits)
+            self.canvas.draw()
+
+    def _full_stats_image(self, tree):
+        # 共用資料模型，展開、捲動及選取狀態只存在於離屏檢視中。
+        source = self.tree_group
+        tree.setModel(source.model())
+        tree.setFont(source.font())
+        tree.setPalette(source.palette())
+        tree.setFrameShape(QTreeView.NoFrame)
+        tree.header().setDefaultAlignment(source.header().defaultAlignment())
+        tree.header().setStretchLastSection(False)
+        tree.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        tree.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tree.resize(source.width(), 2048)
+        tree.ensurePolished()
+        tree.expandAll()
+        tree.doItemsLayout()
+        for col in range(source.columnCount()):
+            tree.setColumnWidth(col, source.columnWidth(col))
+        tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        tree.grab()  # 讓隱藏的檢視完成首次版面配置。
+        tree.doItemsLayout()
+        viewport = tree.viewport()
+        scroll = tree.verticalScrollBar()
+        last = QModelIndex()
+        while tree.model().rowCount(last):
+            last = tree.model().index(tree.model().rowCount(last) - 1, 0, last)
+        body_height = tree.visualRect(last).bottom() + 1 if last.isValid() else 0
+        header_height = viewport.y()
+        frame = self.grab().toImage().scaled(self.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        frame.setDevicePixelRatio(1)
+        x, y = source.mapTo(self, QPoint()).toTuple()
+        footer = y + source.height()
+        chart = self._expanded_chart_image()
+        extra = chart.height() - self.canvas.height() if chart is not None else 0
+        height = y + extra + header_height + body_height + self.height() - footer
+        image = QImage(self.width(), height, QImage.Format_RGB32)
+        if image.isNull():
+            raise MemoryError("無法配置完整截圖所需的記憶體")
+        image.fill(self.palette().window().color())
+
+        # 每段各自使用局部座標，避免 Qt 在超過 32767 像素後裁切繪圖。
+        def paint_strip(offset, size, draw):
+            if size <= 0:
                 return
+            stride = image.bytesPerLine()
+            strip = QImage(image.bits()[offset * stride:], image.width(), size, stride, image.format())
+            with QPainter(strip) as painter:
+                draw(painter)
 
-            # 擷取當前視窗
-            pixmap = screen.grabWindow(self.winId())
+        paint_strip(0, y, lambda p: p.drawImage(0, 0, frame))
+        if chart is not None:
+            panel = self.stats_splitter.widget(0)
+            chart_y = panel.mapTo(self, QPoint()).y()
+            def draw_chart(painter):
+                painter.fillRect(x, 0, panel.width(), chart.height(), frame.pixelColor(x + 2, chart_y + 2))
+                painter.drawImage(x, 0, chart)
+            paint_strip(chart_y, chart.height(), draw_chart)
+            paint_strip(chart_y + chart.height(), y - chart_y - self.canvas.height(),
+                        lambda p: p.drawImage(0, -chart_y - self.canvas.height(), frame))
+        offset = y + extra
+        paint_strip(offset, header_height, lambda p: tree.header().render(p, QPoint(x, 0)))
+        offset += header_height
+        for pos in range(0, body_height, viewport.height()):
+            scroll.setValue(pos)
+            shift = scroll.value() - pos
+            paint_strip(offset + pos, min(viewport.height(), body_height - pos),
+                        lambda p: viewport.render(p, QPoint(x, shift)))
+        paint_strip(offset + body_height, self.height() - footer, lambda p: p.drawImage(0, -footer, frame))
+        return image
 
-            # 放進剪貼簿
-            clipboard = QGuiApplication.clipboard()
-            clipboard.setPixmap(pixmap)
-
-            print("✅ 視窗截圖成功（已複製到剪貼簿）")
-
+    def capture_to_clipboard(self):
+        tree = QTreeView(self)
+        tree.hide()
+        try:
+            image = self._full_stats_image(tree)
+            QGuiApplication.clipboard().setImage(image)
+            self.status.setText(f"完整分頁已複製到剪貼簿（{image.width()} × {image.height()}）")
         except Exception as e:
-            print(f"截圖失敗：{e}")
+            self.status.setText(f"截圖失敗：{e}")
+            traceback.print_exc()
+        finally:
+            tree.deleteLater()
         
     def on_did_popup_open(self):
         self.is_did_popup_open = True
@@ -6104,6 +6853,8 @@ class MainUI(QWidget):
             return
 
         mode = delta.mode
+        if mode == "full":
+            self._reset_timeline_selection()
         source_index = ReplaySourceIndex(delta.snapshot) if delta.snapshot is not None else None
         # raw 階段完成；沿用 start_worker() 的總計時，不重新歸零。
         if not hasattr(self, "_parse_stage_meta"):
@@ -6529,6 +7280,25 @@ class MainUI(QWidget):
                 dec["guild_name"] = guild_name
 
         self.actor_map_events = deduped_minimap_events
+        self.minimap_widget.ground_timeline = GroundSkillTimeline(delta.snapshot, self.actor_map_events)
+        packets = delta.snapshot.packets if delta.snapshot is not None else ()
+        self._update_monster_info(packets)
+        self.monster_hp_hits = monster_hp_by_hit(packets)
+        self._packet_end_sec = packets[-1].time_ms / 1000 if packets else 0
+        # 增量更新也使用完整快照，保留跨批次的狀態開始、刷新與解除。
+        hit_states = {}
+        if delta.snapshot is not None:
+            self.target_status_markers = {}
+            self.target_statuses = target_status_intervals(
+                delta.snapshot.packets, _load_efst_metadata(), markers=self.target_status_markers,
+                hit_states=hit_states
+            )
+            self.monster_visibility_gaps, fields = monster_field_intervals(
+                delta.snapshot.packets, self.actor_map_events, skill_name_map
+            )
+            self.monster_fields = fields
+            for aid, rows in fields.items():
+                self.target_statuses.setdefault(aid, {}).update(rows)
         self._reset_minimap_replay_state()
 
         # 完整解析資料獨立保存；不影響原本傷害/掉落統計。
@@ -6722,8 +7492,10 @@ class MainUI(QWidget):
                 continue
             status_id = dec["status_id"]
             status_info = self.efst_info_map.get(status_id, {})
-            # 僅使用 COLOR_TITLE_BUFF；沒有名稱時只顯示狀態 ID。
             status_name = status_info.get("name", "").strip()
+            if status_id == RELIEVE_DAMAGE:
+                has_value = dec["state"] and len(blk["hex"]) >= 25
+                status_name = damage_reduction_label(dec["val1"] if has_value else None)
             if status_name:
                 status_display = f'{dec["status_event_name"]}：{status_name} (ID {status_id})'
             else:
@@ -6795,6 +7567,18 @@ class MainUI(QWidget):
         # -------------------------------------------------------
         # ❹ 封包整併（原本程式碼）
         # -------------------------------------------------------
+        # 依原始封包順序對應，避免同毫秒的解除、刷新或多次命中互相混用。
+        from collections import deque
+        hit_order = defaultdict(deque)
+        for packet in delta.packets:
+            if packet.index in hit_states:
+                hit_order[packet.timestamp, packet.data].append(packet.index)
+        for group in (skill2, act3):
+            for entry in group:
+                queue_for_hit = hit_order.get((entry["timestamp"], bytes.fromhex(" ".join(entry["hex"]))))
+                if queue_for_hit:
+                    entry["hit_index"] = queue_for_hit.popleft()
+                    entry["target_states"] = hit_states[entry["hit_index"]]
         all_packets = ground + skill2 + act3
         all_packets.sort(key=lambda x: x["timestamp"])
         # 統計 SID 的攻擊次數（hit_count）
@@ -6846,6 +7630,8 @@ class MainUI(QWidget):
 
             d = p["decoded"].copy()
             d["timestamp"] = p["timestamp"]
+            d["target_states"] = p.get("target_states", ())
+            d["hit_index"] = p.get("hit_index")
 
             # 主傷害（技能傷害 / 普攻主手）
             # v2.16：damage == 0 也保留成真正的攻擊事件；是否顯示由右上選項控制。
@@ -6879,6 +7665,8 @@ class MainUI(QWidget):
                 left["is_damage_event"] = True
                 left["is_offhand_damage"] = True
                 left["counts_as_attack"] = not main_damage_positive
+                if main_damage_positive or main_damage_zero:
+                    left.pop("hit_index", None)
                 new_parsed_data.append(left)
 
         new_raw_data = new_parsed_data + stat_events + status_events + vanish_events
@@ -6972,22 +7760,28 @@ class MainUI(QWidget):
         self.status.setText("正在更新圖表與統計...")
         QApplication.processEvents()
         # 記錄使用者目前的攻方 / 受方選擇，更新資料後盡量保留。
-        previous_did_selection = self.did_filter.currentText()
+        previous_did_selection = self.did_filter.selected_text()
         previous_did_value = self.did_filter.currentData()
-        previous_sid_selection = self.sid_filter.currentText()
+        previous_sid_selection = self.sid_filter.selected_text()
         previous_sid_value = self.sid_filter.currentData()
 
-        did_set = sorted({d.get("did") for d in self.parsed_data if d.get("did") is not None})
-        sid_set = sorted({d.get("sid") for d in self.parsed_data if d.get("sid") is not None})
+        # 全檔依攻方、受方分別記錄首次攻擊事件，時間相同時保留封包順序。
+        first_sid, first_did = {}, {}
+        for row in self.parsed_data:
+            timestamp = row["timestamp"]  # 固定格式 +HH:MM:SS:mmm，與 all_packets 排序一致
+            for key, first in (("sid", first_sid), ("did", first_did)):
+                actor_id = row.get(key)
+                if actor_id is not None and (actor_id not in first or timestamp < first[actor_id]):
+                    first[actor_id] = timestamp
 
         # popup 展開時不重建該下拉選單，避免使用者選到一半被刷新。
-        if not self.is_did_popup_open:
+        if not self.is_did_popup_open and not self.did_filter.searching():
             self.did_filter.blockSignals(True)
             self.did_filter.clear()
             self.did_filter.addItem(FILTER_ALL, None)
             self.did_filter.addItem(FILTER_ALL_WITH_STAT, None)
 
-            for did in did_set:
+            for did in sorted(first_did, key=first_did.get):
                 # 目標名稱統一解析：SID/既有 DID 名稱 -> 09FE.AID 對 DID -> 未知目標。
                 name = self.lookup_actor_name(did) or "未知目標"
                 self.did_filter.addItem(f"{name} ({did})", did)
@@ -6999,7 +7793,7 @@ class MainUI(QWidget):
             self.did_filter.setCurrentIndex(index if index != -1 else 0)
             self.did_filter.blockSignals(False)
 
-        if not self.is_sid_popup_open:
+        if not self.is_sid_popup_open and not self.sid_filter.searching():
             self.sid_filter.blockSignals(True)
             self.sid_filter.clear()
             self.sid_filter.addItem(FILTER_ALL, None)
@@ -7007,7 +7801,7 @@ class MainUI(QWidget):
             if pending_sids:
                 self.sid_filter.addItem("待確認", PENDING_SOURCE_FILTER)
 
-            for sid in sid_set:
+            for sid in sorted(first_sid, key=first_sid.get):
                 if sid in self.sid_name_map:
                     name = self.sid_name_map[sid]
                 elif sid in self.did_name_map:
@@ -7032,7 +7826,10 @@ class MainUI(QWidget):
         self.current_filtered_data = self.parsed_data.copy()
 
         # ====== 更新 UI ======
-        self.apply_did_filter()
+        if mode == "full":
+            self.show_all_damage_history()
+        else:
+            self.apply_did_filter()
         # apply_did_filter() 已更新 group tree、chart 與 HUD；不要在大型
         # replay 載入完成後立刻把這三個昂貴的 UI 階段再做一次。
         ui_stage_elapsed = time.perf_counter() - ui_stage_t0
@@ -7320,6 +8117,9 @@ class MainUI(QWidget):
                 self.status.setText("請先選擇 RRF 檔案（秒數 = 0）")
                 return
 
+            # 手動重讀同一檔案也要完整載入，定時輪詢仍沿用增量讀取。
+            if self.sender() is self.load_btn:
+                self.rrf_reader = None
             self.start_worker(self.last_rrf_path)
             started = True
             self.update_load_button_text()
@@ -7393,11 +8193,53 @@ class MainUI(QWidget):
         dmg_text = d.get("damage_display")
         if dmg_text is None:
             dmg_text = f"{int(d.get('damage', 0) or 0):,}"
-        self.table_raw.setItem(table_row, 4, QTableWidgetItem(dmg_text))
+        damage_item = QTableWidgetItem(dmg_text)
+        if d.get("is_damage_event"):
+            damage_item.setData(Qt.UserRole, int(d.get("damage", 0) or 0))
+        self.table_raw.setItem(table_row, 4, damage_item)
+        samples = self.monster_hp_hits.get(d.get("hit_index"))
+        if samples:
+            values, details = [], []
+            hit_ms = timestamp_to_ms(d["timestamp"])
+            for ms, hp, maximum, opcode in samples:
+                value = f"{hp:,}"
+                if opcode == 0x0A36:
+                    value = f"約 {hp * 5}%"
+                elif maximum:
+                    percent = f"{hp / maximum:.2%}"
+                    value = percent if maximum == 100 else f"{value} ({percent})"
+                if opcode == 0x018C:
+                    timing = "情報 "
+                else:
+                    timing = "擊前 " if ms < hit_ms else "擊後 " if ms > hit_ms else ""
+                if not values or values[-1] != timing + value:
+                    values.append(timing + value)
+                details.append(f"{self.ms_to_timestamp(ms)}　{value}　0x{opcode:04X}")
+            item = QTableWidgetItem(" → ".join(values))
+            # 同一擊有多筆回報時，底色使用最後一次的剩餘比例。
+            if maximum:
+                item.setData(Qt.UserRole, hp / maximum)
+            item.setToolTip("\n".join(details))
+            self.table_raw.setItem(table_row, 10, item)
+        else:
+            self.table_raw.takeItem(table_row, 10)
         self.table_raw.setItem(table_row, 5, QTableWidgetItem(str(d.get("level", 0))))
         self.table_raw.setItem(table_row, 6, QTableWidgetItem(str(d.get("hit_count", 0))))
         self.table_raw.setItem(table_row, 7, QTableWidgetItem(format_motion_parameter(d.get("attack_mt", d.get("skill_delay", 0)))))
         self.table_raw.setItem(table_row, 8, QTableWidgetItem(format_motion_parameter(d.get("attacked_mt", d.get("global_delay", 0)))))
+        if d.get("is_damage_event") and self.did_filter.currentData() == did:
+            names = list(d.get("target_states", ()))
+            t = self.timestamp_to_float_seconds(d["timestamp"])
+            if t is not None:
+                for label, spans in self.monster_fields.get(did, {}).items():
+                    i = bisect.bisect_right(spans, (t, math.inf)) - 1
+                    if i >= 0 and t < spans[i][1]:
+                        names.append(label)
+            item = QTableWidgetItem("、".join(names))
+            item.setToolTip("\n".join(names))
+            self.table_raw.setItem(table_row, 9, item)
+        else:
+            self.table_raw.takeItem(table_row, 9)
 
     def _resize_raw_table_columns(self):
         """完整刷新時才測量欄寬；播放每一 tick 不做 O(rows*cols) 掃描。"""
@@ -7415,7 +8257,7 @@ class MainUI(QWidget):
 
     def _get_replay_end_sec(self):
         """取得整個 Replay 的最晚時間，不受 SID/DID/播放上限篩選影響。"""
-        latest = 0.0
+        latest = self._packet_end_sec
         for seq in (
             getattr(self, "raw_data", []),
             getattr(self, "parsed_data", []),
@@ -7438,7 +8280,7 @@ class MainUI(QWidget):
 
         這樣暫停後再播放，或把滑桿往前跳時，未來事件仍保留在來源中。
         """
-        selected_did_text = self.did_filter.currentText()
+        selected_did_text = self.did_filter.selected_text()
         did_value = self.did_filter.currentData()
         sid_value = self.sid_filter.currentData()
         include_stat = selected_did_text == FILTER_ALL_WITH_STAT
@@ -7565,6 +8407,13 @@ class MainUI(QWidget):
         old = self.damage_playback_slider.blockSignals(True)
         self.damage_playback_slider.setValue(rel_ms)
         self.damage_playback_slider.blockSignals(old)
+        if (self.damage_playback_running and self._time_view and self.canvas.time_axis is not None
+                and not self.damage_playback_slider.isSliderDown()):
+            left, right = self._time_view
+            if sec < left or sec > right:
+                self.set_time_view(sec, sec + right - left)
+                self.canvas.draw_idle()
+        self.canvas.update()
 
         # 鏡像到小地圖滑桿；blockSignals 避免形成 seek 回圈。
         window = getattr(self, "minimap_window", None)
@@ -7586,10 +8435,15 @@ class MainUI(QWidget):
             data = getattr(self, "current_filtered_raw", getattr(self, "current_filtered_data", []))
 
         timed = []
+        # 使用播放線截斷前的整段資料，避免播放時比例隨新命中跳動。
+        maximum = 0
         for row in data:
+            if row.get("is_damage_event"):
+                maximum = max(maximum, int(row.get("damage", 0) or 0))
             t = self._raw_table_row_time(row)
             if t is not None:
                 timed.append((t, row))
+        self.damage_bar_delegate.maximum = maximum
         timed.sort(key=lambda x: x[0])
 
         self.damage_playback_source = [row for _, row in timed]
@@ -7673,26 +8527,12 @@ class MainUI(QWidget):
         """跳到指定 Replay 秒數，整個介面顯示 0 秒～該秒的累積狀態。"""
         sec = min(max(float(sec), self.damage_playback_range_start), self.damage_playback_range_end)
 
-        # 全域播放和「圈選區間分析」是兩種不同模式。
-        # 使用滑桿/播放時清除圈選，確保滑到 1:00 就一定是 0:00～1:00，
-        # 不會被先前 30～40 秒之類的圈選再次截斷。
-        if self.damage_time_range is not None:
-            self.damage_time_range = None
-            self.update_damage_range_label()
-            self._update_chart_resolution_labels()
-            if hasattr(self, "btn_select_range") and self.btn_select_range.isChecked():
-                old = self.btn_select_range.blockSignals(True)
-                self.btn_select_range.setChecked(False)
-                self.btn_select_range.blockSignals(old)
-            if hasattr(self, "left_pan"):
-                self.left_pan.enabled = True
-
         self.damage_playback_mode = True
         self.damage_playback_current_sec = sec
         self.damage_playback_anchor_sec = self.damage_playback_range_start
         self._set_playback_slider_sec(sec)
         # 一次重算整個介面；apply_did_filter 內也會重建 0～目前時間的歷程表。
-        self.apply_did_filter()
+        self.apply_did_filter(seeking=True)
 
     def jump_damage_playback(self, delta_sec):
         """v2.17：相對目前 playhead 快退/快進，範圍固定限制在 Replay 0～結尾。"""
@@ -7769,7 +8609,7 @@ class MainUI(QWidget):
         self.damage_playback_running = True
         self.damage_playback_base_sec = self.damage_playback_current_sec
         self.damage_playback_wall_t0 = time.perf_counter()
-        self.damage_playback_btn.setText("⏸ 暫停")
+        self.damage_playback_btn.setText("暫停")
         window = getattr(self, "minimap_window", None)
         if window is not None and hasattr(window, "playback_btn"):
             window.playback_btn.setText("⏸ 暫停")
@@ -7783,23 +8623,35 @@ class MainUI(QWidget):
         # v2.14：minimap_render_timer 也負責收獨立 process 的結果，暫停播放時不能停止。
         self.damage_playback_running = False
         if hasattr(self, "damage_playback_btn"):
-            self.damage_playback_btn.setText("▶ 播放")
+            self.damage_playback_btn.setText("播放")
         window = getattr(self, "minimap_window", None)
         if window is not None and hasattr(window, "playback_btn"):
             window.playback_btn.setText("▶ 播放")
 
+    def _reset_timeline_selection(self):
+        """取消舊錄影的播放與尚未執行的拖曳事件。"""
+        self.pause_damage_playback()
+        self.damage_playback_seek_timer.stop()
+        self._playback_pending_seek_sec = None
+        self._playback_resume_after_seek = False
+        ruler = self.damage_playback_slider
+        ruler.preview_timer.stop()
+        ruler.range_edge = ruler.drag_view = ruler.preview = ruler.preview_rows = None
+        self.canvas.scrubbing = False
+        old = ruler.blockSignals(True)
+        ruler.setSliderDown(False)
+        ruler.blockSignals(old)
+        self._time_view = None
+        self.damage_time_range = None
+        self.damage_playback_mode = False
+
     def show_all_damage_history(self):
         """離開全域播放模式，整個介面恢復完整 Replay。"""
-        self.pause_damage_playback()
-        self.damage_playback_mode = False
+        self._reset_timeline_selection()
         self.damage_playback_current_sec = self._get_replay_end_sec()
         self.damage_playback_anchor_sec = 0.0
+        # apply_did_filter 會以新的完整時間同步主時間尺與小地圖。
         self.apply_did_filter()
-        data = getattr(self, "current_filtered_raw", getattr(self, "current_filtered_data", []))
-        self._sync_damage_playback_source(data, keep_current=False)
-        self.damage_playback_current_sec = self.damage_playback_range_end
-        self.damage_playback_anchor_sec = 0.0
-        self._set_playback_slider_sec(self.damage_playback_range_end)
 
     def on_damage_playback_slider_pressed(self):
         self._playback_resume_after_seek = self.damage_playback_running
@@ -7852,11 +8704,10 @@ class MainUI(QWidget):
             return
         self._playback_pending_seek_sec = None
 
-        if (self._playback_last_live_seek_sec is not None and
-                abs(float(sec) - float(self._playback_last_live_seek_sec)) < 0.0005):
+        if (self.damage_playback_mode and
+                abs(float(sec) - self.damage_playback_current_sec) < 0.0005):
             return
 
-        self._playback_last_live_seek_sec = float(sec)
         self._seek_damage_playback(sec, clear_and_anchor=True)
 
     def on_damage_playback_slider_released(self):
@@ -7921,6 +8772,8 @@ class MainUI(QWidget):
             self.pause_damage_playback()
 
     def update_raw_table(self, force_full=False):
+        self.table_raw.setColumnHidden(10, not self.monster_hp_hits)
+        self.table_raw.setColumnHidden(9, self.did_filter.currentData() is None)
         interval = self.refresh_input.value()
         data = getattr(self, "current_filtered_raw", getattr(self, "current_filtered_data", []))
         self._sync_damage_playback_source(data, keep_current=True)
@@ -8343,13 +9196,15 @@ class MainUI(QWidget):
 
             parent.setExpanded(True)
 
-        self.refresh_chart()
-
 
 
 
         
     def draw_empty_chart(self):
+        self.canvas.time_axis = None
+        self._set_damage_total(0)
+        self._peak_layout = None
+        self.status_scrollbar.hide()
         if hasattr(self, "bar_scrollbar"):
             self.bar_scrollbar.hide()
         if hasattr(self, "toolbar"):
@@ -8389,6 +9244,7 @@ class MainUI(QWidget):
     def draw_damage_chart(self, sorted_sids):
         """總傷害橫條圖：固定顯示 10 人，其他用捲軸瀏覽。"""
         self._bar_sorted_sids = list(sorted_sids or [])
+        self._set_damage_total(sum(total for _, total in self._bar_sorted_sids))
 
         if self._bar_sorted_sids:
             max_total = self._bar_sorted_sids[0][1]
@@ -8425,11 +9281,16 @@ class MainUI(QWidget):
             return
 
         self.fig.clear()
-        ax = self.fig.add_subplot(111)
-        self.fig.patch.set_alpha(0)
-        ax.set_facecolor("none")
         self.canvas.setStyleSheet("background-color: transparent;")
+        range_text = (f"（{start_index + 1}-{start_index + len(visible)} / {len(filtered)}）"
+                      if len(filtered) > visible_rows else "")
+        self._plot_damage_bars(self.fig, visible, range_text)
+        self.canvas.draw_idle()
 
+    def _plot_damage_bars(self, fig, visible, range_text=""):
+        ax = fig.add_subplot(111)
+        fig.patch.set_alpha(0)
+        ax.set_facecolor("none")
         names = []
         for sid, _ in visible:
             if sid in self.sid_name_map:
@@ -8448,10 +9309,6 @@ class MainUI(QWidget):
         ax.set_yticklabels(names, fontproperties=font, color="#FFFFFF", fontsize=9)
 
         title_name = self.get_active_filter_title()
-        if len(filtered) > visible_rows:
-            range_text = f"（{start_index + 1}-{start_index + len(visible)} / {len(filtered)}）"
-        else:
-            range_text = ""
         ax.set_title(
             f"{title_name} 的個別總傷害 {range_text}",
             fontproperties=font,
@@ -8475,8 +9332,7 @@ class MainUI(QWidget):
                 color="#FFFFFF"
             )
 
-        self.fig.subplots_adjust(left=0.22, right=0.97, top=0.84, bottom=0.20)
-        self.canvas.draw_idle()
+        fig.subplots_adjust(left=0.22, right=0.97, top=0.84, bottom=0.20)
 
     def _prepare_timed_damage_rows(self, data=None):
         data = self.current_filtered_data if data is None else data
@@ -8498,9 +9354,6 @@ class MainUI(QWidget):
             start, end = self.damage_time_range
             if math.isfinite(start) and math.isfinite(end) and 0 < (end - start) <= 3.000001:
                 return 0.1
-        # 全域播放在最前 3 秒也使用真正的 0.1 秒分桶。
-        if self.damage_playback_mode and 0 < self.damage_playback_current_sec <= 3.000001:
-            return 0.1
         return 1.0
 
     def _damage_time_resolution_text(self):
@@ -8510,6 +9363,8 @@ class MainUI(QWidget):
         """圈選短區間時，按鈕文字同步反映真實統計粒度。"""
         if hasattr(self, "btn_line"):
             self.btn_line.setText(f"顯示{self._damage_time_resolution_text()}折線趨勢圖")
+        if hasattr(self, "btn_stacked"):
+            self.btn_stacked.setText(f"{self._damage_time_resolution_text()}堆疊長條圖")
         if hasattr(self, "btn_stairs"):
             self.btn_stairs.setText(f"顯示{self._damage_time_resolution_text()}階梯圖")
 
@@ -8524,15 +9379,8 @@ class MainUI(QWidget):
 
     def _time_bucket_bounds(self, timed_rows, bin_size):
         """回傳對齊 replay 絕對時間的 bucket index 範圍。"""
-        if self.damage_time_range is not None:
-            start, end = self.damage_time_range
-        elif self.damage_playback_mode:
-            # 全域播放的圖表永遠是 0 -> playhead 累積，而不是只看目前附近。
-            start = 0.0
-            end = max(0.0, float(self.damage_playback_current_sec))
-        else:
-            start = min(t for t, _ in timed_rows)
-            end = max(t for t, _ in timed_rows)
+        start = min(t for t, _ in timed_rows)
+        end = max(t for t, _ in timed_rows)
 
         first_idx = math.floor((start + 1e-9) / bin_size)
         last_idx = math.floor((end + 1e-9) / bin_size)
@@ -8615,14 +9463,38 @@ class MainUI(QWidget):
             FuncFormatter(lambda x, pos, s=step: self._format_time_tick(x, s))
         )
 
-    def _configure_time_axis(self, ax):
+    def _set_damage_total(self, total, interval=None):
+        text = f"區間總傷害：{total:,}"
+        if total >= 1_000_000:
+            text += f"（{self._damage_short_text(total)}）"
+        if interval is not None:
+            start, end = interval
+            text = (f"可見時間：{self.format_replay_second(start, True)} ～ "
+                    f"{self.format_replay_second(end, True)}　{text}")
+        self.damage_total_label.setText(text)
+
+    def _configure_time_axis(self, ax, timed_rows):
+        self.canvas.time_axis = ax
+        self.canvas.setToolTip("左鍵定位或拖曳播放線，滾輪縮放，右鍵或中鍵左右平移。下方白色拉柄控制圖表與統計範圍。")
         self._apply_adaptive_time_ticks(ax)
 
-        # set_xlim（圈選/滾輪縮放）之後也會重新選刻度間距。
+        # 用原始命中時間計算，讓縮放到半秒時只加總落在畫面內的傷害。
+        times = []
+        cumulative = [0]
+        for t, row in sorted(timed_rows, key=lambda pair: pair[0]):
+            times.append(t)
+            cumulative.append(cumulative[-1] + int(row.get("damage", 0) or 0))
+
         def _xlim_changed(changed_ax):
             self._apply_adaptive_time_ticks(changed_ax)
+            start, end = self.damage_time_range or changed_ax.get_xlim()
+            first = bisect.bisect_left(times, start - 1e-9)
+            last = bisect.bisect_right(times, end + 1e-9)
+            self._set_damage_total(cumulative[last] - cumulative[first],
+                                   None if self.damage_time_range else (max(0, start), max(0, end)))
 
         ax.callbacks.connect("xlim_changed", _xlim_changed)
+        _xlim_changed(ax)
 
         def format_coord(x, y):
             return (
@@ -8632,8 +9504,207 @@ class MainUI(QWidget):
 
         ax.format_coord = format_coord
 
-    def draw_line_chart(self):
-        data = self.current_filtered_data
+    def _scroll_status_rows(self, offset):
+        if self.current_chart_mode in ("line", "stacked") and len(self.fig.axes) == 2:
+            self.fig.axes[1].set_ylim(offset + self.status_scrollbar.pageStep(), offset)
+            self.canvas.draw_idle()
+
+    def _draw_target_statuses(self, ax, timed_rows, seconds, bin_size):
+        did = self.did_filter.currentData()
+        if did is None:
+            targets = {row.get("did") for _, row in timed_rows}
+            if len(targets) != 1:
+                return
+            did = targets.pop()
+        statuses = self.target_statuses.get(did, {})
+        markers = self.target_status_markers.get(did, {})
+        gaps = self.monster_visibility_gaps.get(did, ())
+        if not statuses and not markers and not gaps:
+            return
+
+        start, end = self.damage_time_range or (0, self.damage_playback_range_end or seconds[-1] + bin_size)
+        shaded = [(max(a, start), min(b, end)) for a, b in gaps if min(b, end) > max(a, start)]
+        def shade_visibility(axis):
+            for a, b in shaded:
+                axis.axvspan(a, b, color="#B0B4BD", alpha=0.25, linewidth=0, zorder=0)
+
+        shade_visibility(ax)
+        caption = ""
+        if shaded:
+            caption += "　灰底：魔物不在視野內"
+            ax.set_xlim(start, end)
+            ax.set_xlabel(caption, fontproperties=font, color="#DDDDDD")
+        rows = []
+        for name in statuses.keys() | markers.keys():
+            spans = statuses.get(name, ())
+            bars = [(max(a, start), min(b, end) - max(a, start))
+                    for a, b in spans if min(b, end) > max(a, start)]
+            points = [(t, kind) for t, kind in markers.get(name, ()) if start <= t <= end]
+            if bars or points:
+                rows.append((name, bars, points))
+        if not rows:
+            return
+
+        rows.sort(key=lambda row: (min(seq[0][0] for seq in row[1:] if seq), row[0]))
+        grid = self.fig.add_gridspec(2, 1)
+        ax.set_subplotspec(grid[0])
+        ax.tick_params(labelbottom=False, bottom=False)
+        ax.set_xlabel("")
+        track = self.fig.add_subplot(grid[1], sharex=ax, facecolor="none")
+        shade_visibility(track)
+        kinds = {kind for _, _, points in rows for _, kind in points}
+        if "end" in kinds:
+            caption += "　× 解除封包"
+        if "hit" in kinds:
+            caption += "　◆ 首次傷害（推估消耗）"
+        track.set_xlabel(caption, fontproperties=font, color="#DDDDDD")
+        track.tick_params(colors="#BBBBBB")
+        track.tick_params(axis="y", length=0, labelsize=8)
+        # 中文名稱後常附有英文翻譯，窄圖優先保留中文。
+        labels = [re.sub(r"(?<=[\u4e00-\u9fff])\s*\([A-Za-z][^)]*\)$", "", name)
+                  for name, _, _ in rows]
+        track.set_yticks([i + 0.5 for i in range(len(rows))], labels)
+        for spine in track.spines.values():
+            spine.set_visible(False)
+        colors = ("#55C9EF", "#F6BE60", "#83D8A3", "#C59BFF", "#FF889D")
+        field_colors = {
+            skill_label(sid, skill_name_map): color
+            for sid, color in zip(INSIGNIAS, ("#FF886C", "#65B8FF", "#6DE1B0", "#E9BB75"))
+        }
+        for i, (name, bars, points) in enumerate(rows):
+            if bars:
+                style = {"facecolors": colors[i % len(colors)]}
+                if name in field_colors:
+                    style.update(facecolors=field_colors[name], hatch="///",
+                                 edgecolors="#343744", linewidths=0)
+                track.broken_barh(bars, (i + 0.14, 0.72), alpha=0.74, **style)
+            for kind, symbol, color in (("hit", "D", "#FFE181"), ("end", "x", "#FF8585")):
+                times = [t for t, event in points if event == kind]
+                if times:
+                    track.plot(times, [i + 0.5] * len(times), linestyle="none",
+                               marker=symbol, color=color, markersize=4, zorder=3)
+        track.grid(axis="x", color="#AAAAAA", alpha=0.2)
+        ax.set_xlim(start, end)
+
+    def _layout_damage_chart(self):
+        """依實際可用高度排入狀態列，分隔線拖動時保留時間軸範圍。"""
+        scale = self.canvas.devicePixelRatioF()
+        height = max(180, self.fig.bbox.height / scale)
+        top, bottom = 34, 30 if self.fig.axes[-1].get_xlabel() else 8
+        if len(self.fig.axes) == 2:
+            ax, track = self.fig.axes
+            count = len(track.get_yticks())
+            gap = 8
+            available = height - top - bottom - gap
+            # 保留傷害圖及數值標籤空間，狀態列可由 20 縮至 16 個邏輯像素。
+            capacity = max(16, available - 116)
+            visible = min(count, int(capacity // 16))
+            track_height = min(visible * 20, capacity)
+            grid = ax.get_gridspec()
+            grid.set_height_ratios([available - track_height, track_height])
+            grid.update(hspace=2 * gap / available)
+            self.status_scrollbar.setPageStep(visible)
+            self.status_scrollbar.setRange(0, count - visible)
+            self.status_scrollbar.setVisible(count > visible)
+            offset = self.status_scrollbar.value()
+            track.set_ylim(offset + visible, offset)
+        self.fig.subplots_adjust(left=0.20, bottom=bottom / height, top=1 - top / height, right=0.97)
+
+    @staticmethod
+    def _damage_short_text(value, _position=None):
+        value = int(value)
+        if value < 1_000_000:
+            return str(value)
+        if value < 100_000_000:
+            return f"{value // 1000}K"
+        return f"{value // 1_000_000}M"
+
+    @staticmethod
+    def _output_seconds(per_second):
+        """按篩選區間的整秒合計判斷，剛好達到最高秒傷 1% 也保留。"""
+        peak = max(per_second.values(), default=0)
+        return {second: damage for second, damage in per_second.items()
+                if damage > 0 and damage * 100 >= peak}
+
+    @staticmethod
+    def _damage_runs(per_second):
+        """連續達到門檻的整秒為一段，峰值相同時取最早的一秒。"""
+        previous = None
+        total = best = 0
+        for second, damage in sorted(per_second.items()):
+            if damage <= 0:
+                continue
+            if previous is not None and second != previous + 1:
+                yield peak_second, best, total
+                total = best = 0
+            if damage > best:
+                peak_second, best = second, damage
+            total += damage
+            previous = second
+        if total:
+            yield peak_second, best, total
+
+    def _show_damage_peaks(self, ax, peaks, per_second):
+        """每段只在最高傷害那一秒標示一次，平移時保留整段統計。"""
+        ax.yaxis.set_major_formatter(FuncFormatter(self._damage_short_text))
+        # 即使圈選後細分為 0.1 秒，仍按整秒加總，標籤放在該秒最高的圖形上。
+        anchors = {}
+        for x, y in sorted(peaks.items()):
+            second = math.floor(x)
+            if second not in anchors or y > anchors[second][1]:
+                anchors[second] = (x, y)
+        runs = []
+        for second, best, total in self._damage_runs(per_second):
+            x, y = anchors.get(second, (second, 0))
+            text = f"秒峰值 {self._damage_short_text(best)}\n整段 {self._damage_short_text(total)}"
+            runs.append((x, y, text))
+        times = [run[0] for run in runs]
+        labels = []
+        maximum = max(peaks.values(), default=1)
+
+        def update_peaks(axis):
+            left, right = axis.get_xlim()
+            first = bisect.bisect_left(times, left)
+            last = bisect.bisect_right(times, right)
+            width = axis.bbox.width / self.canvas.devicePixelRatioF()
+            size = 9 if width >= 100 * (last - first) else 8
+            height = axis.bbox.height / self.canvas.devicePixelRatioF()
+            padding = 42
+            axis.set_ylim(0, maximum / max(.45, 1 - padding / max(1, height)))
+            while len(labels) < last - first:
+                labels.append(axis.annotate(
+                    "", (0, 0), xytext=(0, 3), textcoords="offset points",
+                    va="bottom", color="#FFE48A", fontweight="bold", zorder=6,
+                ))
+            for i, label in enumerate(labels):
+                label.set_visible(i < last - first)
+                if i >= last - first:
+                    continue
+                x, y, text = runs[first + i]
+                label.xy = (x, y)
+                label.set_text(text)
+                label.set_fontsize(size)
+                px = (x - left) * width / (right - left)
+                label.set_ha("left" if px < 45 else "right" if width - px < 45 else "center")
+
+        self._peak_layout = update_peaks
+        update_peaks(ax)
+        ax.callbacks.connect("xlim_changed", update_peaks)
+
+    def _chart_rows(self):
+        if self._timeline_data is not None and (
+                self.current_chart_mode != "bar" or self.damage_playback_slider.preview is not None):
+            return self._timeline_data
+        return self.current_filtered_data
+
+    def _set_chart_window(self, ax, fallback_end):
+        window = self._time_view or self.damage_time_range or (0, self.damage_playback_range_end or fallback_end)
+        ax.set_xlim(*window)
+        # 圖下的時間尺統一顯示刻度，狀態圖只保留圖例。
+        self.fig.axes[-1].tick_params(axis="x", bottom=False, labelbottom=False)
+
+    def draw_line_chart(self, *, stacked=False):
+        data = self._chart_rows()
         if not data:
             self.draw_empty_chart()
             return
@@ -8656,12 +9727,25 @@ class MainUI(QWidget):
 
         # 依 replay 絕對時間分桶；短圈選時是真正每 0.1 秒統計，不只是改刻度。
         timeline = defaultdict(lambda: defaultdict(int))
+        per_second = defaultdict(int)
         for t, d in timed_rows:
             bucket_idx = math.floor((t + 1e-9) / bin_size)
-            timeline[d["sid"]][bucket_idx] += int(d.get("damage", 0) or 0)
+            damage = int(d.get("damage", 0) or 0)
+            timeline[d["sid"]][bucket_idx] += damage
+            per_second[math.floor(t)] += damage
 
+        # 低傷壓制秒留在歷程與區間總計，圖上留空以切開前後兩波輸出。
+        per_second = self._output_seconds(per_second)
+        for buckets in timeline.values():
+            for idx in list(buckets):
+                if math.floor(round(idx * bin_size, 10)) not in per_second:
+                    del buckets[idx]
+        timeline = {sid: buckets for sid, buckets in timeline.items() if buckets}
         sid_total = {sid: sum(bucket_data.values()) for sid, bucket_data in timeline.items()}
-        if sid_total:
+        if stacked:
+            # 達標秒中每個角色的傷害都要計入柱高。
+            allowed_sid = set(sid_total)
+        elif sid_total:
             max_total = max(sid_total.values())
             threshold = max_total * 0.01
             allowed_sid = {sid for sid, total in sid_total.items() if total >= threshold}
@@ -8671,56 +9755,90 @@ class MainUI(QWidget):
         bucket_indices = list(range(first_idx, last_idx + 1))
         seconds = [round(idx * bin_size, 10) for idx in bucket_indices]
 
+        bottoms = defaultdict(int)
+        peaks = {}
+        view_start, view_end = self.damage_time_range or (0, self.damage_playback_range_end or seconds[-1] + bin_size)
+        # 第一格可能只選到後半段，將折線點與峰值留在可見範圍內。
+        seconds[0] = max(view_start, seconds[0])
         for sid, bucket_data in timeline.items():
             if sid not in allowed_sid:
                 continue
-            values = [bucket_data.get(idx, 0) for idx in bucket_indices]
             if sid in self.sid_name_map:
                 label = self.sid_name_map[sid]
             elif sid in self.did_name_map:
                 label = self.did_name_map[sid]
             else:
                 label = f"{sid}"
-            ax.plot(
-                seconds, values, label=label,
-                color=self._sid_chart_color(sid),
-            )
+            color = self._sid_chart_color(sid)
+            if stacked:
+                # 每個角色只建立一個集合，回放時不用逐秒重建大量 Rectangle。
+                blocks = []
+                for idx, damage in bucket_data.items():
+                    if damage <= 0:
+                        continue
+                    left = max(view_start, idx * bin_size)
+                    right = min(view_end, (idx + 1) * bin_size)
+                    if right <= left:
+                        # 恰好命中右端點時，保留一條可見的窄柱。
+                        left = max(view_start, right - min(bin_size * 0.05, (view_end - view_start) * 0.005))
+                    gap = (right - left) * 0.055
+                    left, right = left + gap, right - gap
+                    low = bottoms[idx]
+                    high = low + damage
+                    bottoms[idx] = high
+                    peaks[(left + right) / 2] = high
+                    blocks.append([(left, low), (right, low), (right, high), (left, high)])
+                if blocks:
+                    ax.add_collection(PolyCollection(
+                        blocks, facecolors=[color], edgecolors="none", label=label,
+                    ))
+            else:
+                values = [bucket_data.get(idx, 0) for idx in bucket_indices]
+                ax.plot(seconds, values, label=label, color=color, marker="o" if len(seconds) == 1 else None)
+                for idx, damage in bucket_data.items():
+                    x = seconds[idx - first_idx]
+                    if damage > peaks.get(x, 0):
+                        peaks[x] = damage
+
+        if stacked:
+            ax.set_axisbelow(True)
+            ax.grid(axis="y", color="#AAAAAA", alpha=0.18)
 
         handles, labels = ax.get_legend_handles_labels()
         if handles:
             leg = ax.legend(
-                loc="center left",
-                bbox_to_anchor=(-0.28, 0.5),
+                loc="upper left",
+                bbox_to_anchor=(0, 0.96),
+                bbox_transform=self.fig.transFigure,
+                fontsize=8,
+                labelspacing=0.35,
                 frameon=True,
             )
             leg.set_draggable(True)
 
         title_name = self.get_active_filter_title()
         resolution_text = self._damage_time_resolution_text()
+        chart_title = "傷害堆疊長條圖" if stacked else "傷害趨勢"
         ax.set_title(
-            f"{title_name} 的{resolution_text}傷害趨勢",
+            f"{title_name} 的{resolution_text}{chart_title}",
             fontproperties=font,
             color="#FFFFFF"
         )
-        ax.set_xlabel("Replay 時間", fontproperties=font, color="#DDDDDD")
         ax.tick_params(colors="#AAAAAA")
         for spine in ax.spines.values():
             spine.set_visible(False)
 
-        self._configure_time_axis(ax)
-        if self.damage_time_range is not None:
-            start, end = self.damage_time_range
-            if end > start:
-                ax.set_xlim(start, end)
-        elif self.damage_playback_mode and self.damage_playback_current_sec > 0:
-            ax.set_xlim(0, self.damage_playback_current_sec)
-        self.fig.subplots_adjust(left=0.20)
-        self.setup_damage_span_selector(ax)
+        self._configure_time_axis(ax, timed_rows)
+        ax.set_xlim(0, self.damage_playback_range_end or seconds[-1] + bin_size)
+        self._draw_target_statuses(ax, timed_rows, seconds, bin_size)
+        self._set_chart_window(ax, seconds[-1] + bin_size)
+        self._layout_damage_chart()
+        self._show_damage_peaks(ax, peaks, per_second)
         self.canvas.draw()
 
     def draw_stairs_chart(self):
         """總傷害階梯圖；短圈選時自動改成每 0.1 秒一格。"""
-        data = self.current_filtered_data
+        data = self._chart_rows()
         if not data:
             self.draw_empty_chart()
             return
@@ -8749,6 +9867,7 @@ class MainUI(QWidget):
         self.canvas.setStyleSheet("background-color: transparent;")
 
         ax.stairs(values, edges, fill=True, alpha=0.28, linewidth=1.2)
+        ax.set_ylim(bottom=0)
 
         title_name = self.get_active_filter_title()
         resolution_text = self._damage_time_resolution_text()
@@ -8757,20 +9876,14 @@ class MainUI(QWidget):
             fontproperties=font,
             color="#FFFFFF"
         )
-        ax.set_xlabel("Replay 時間", fontproperties=font, color="#DDDDDD")
         ax.set_ylabel(f"{resolution_text}傷害", fontproperties=font, color="#DDDDDD")
         ax.tick_params(colors="#AAAAAA")
         for spine in ax.spines.values():
             spine.set_visible(False)
 
-        self._configure_time_axis(ax)
-        if self.damage_time_range is not None:
-            start, end = self.damage_time_range
-            if end > start:
-                ax.set_xlim(start, end)
-        elif self.damage_playback_mode and self.damage_playback_current_sec > 0:
-            ax.set_xlim(0, self.damage_playback_current_sec)
-        self.setup_damage_span_selector(ax)
+        self._configure_time_axis(ax, timed_rows)
+        self._set_chart_window(ax, edges[-1])
+        self._layout_damage_chart()
         self.canvas.draw()
 
     def update_actor_entry_names(self, info, source):
@@ -9138,13 +10251,11 @@ class MainUI(QWidget):
                 pass
         try:
             self._minimap_compute_ctx = mp.get_context("spawn")
-            # source 是完整快照，保留 latest-only 即可；Replay frame request/result 則不可丟棄。
-            self._minimap_source_queue = self._minimap_compute_ctx.Queue(maxsize=1)
             self._minimap_request_queue = self._minimap_compute_ctx.Queue()
             self._minimap_result_queue = self._minimap_compute_ctx.Queue()
             self._minimap_compute_process = self._minimap_compute_ctx.Process(
                 target=minimap_compute_process_main,
-                args=(self._minimap_source_queue, self._minimap_request_queue, self._minimap_result_queue),
+                args=(self._minimap_request_queue, self._minimap_result_queue),
                 name="RRF-Minimap-Compute",
                 daemon=True,
             )
@@ -9276,7 +10387,9 @@ class MainUI(QWidget):
             "self_guild_id": int(getattr(self, "self_guild_id", 0) or 0),
             "self_guild_name": str(getattr(self, "self_guild_name", "") or ""),
         }
-        self._queue_replace_latest(self._minimap_source_queue, payload)
+        if not self._queue_put_fifo(self._minimap_request_queue, payload):
+            self._minimap_async_ready = False
+        self._minimap_last_damage_filter_sig = None
 
     def _request_minimap_async_frame(self, sec):
         if not getattr(self, "_minimap_async_ready", False):
@@ -9324,7 +10437,12 @@ class MainUI(QWidget):
             "include_damage": include_damage,
         }
         # v2.19：正常 Replay frame 嚴格排隊，不再 latest-only。
-        return self._queue_put_fifo(self._minimap_request_queue, req)
+        if not self._queue_put_fifo(self._minimap_request_queue, req):
+            self._minimap_async_ready = False
+            return False
+        if self._minimap_wait_since is None:
+            self._minimap_wait_since = now_wall
+        return True
 
     def _poll_minimap_async_result(self):
         if not getattr(self, "_minimap_async_ready", False):
@@ -9345,22 +10463,17 @@ class MainUI(QWidget):
             if err != self._minimap_async_last_error:
                 self._minimap_async_last_error = err
                 print(f"[minimap async] 計算錯誤: {err}")
+            self._minimap_async_ready = False
+            self.refresh_minimap_for_time(force=True)
             return False
         if int(latest.get("source_version", -1)) != int(self._minimap_compute_source_version):
-            # source 與 request 經不同 multiprocessing.Queue 傳送，極少數情況 request
-            # 會比大型 source payload 先抵達。這一幀丟棄後立刻再請求目前 playhead，
-            # 避免暫停狀態只送過一次 request 而一直停在舊 frame。
-            if getattr(self, "minimap_window", None) is not None and self.minimap_window.isVisible():
-                if self.damage_playback_mode:
-                    retry_sec = float(self.damage_playback_current_sec or 0.0)
-                else:
-                    retry_sec = float(self._get_replay_end_sec() or 0.0)
-                self._request_minimap_async_frame(retry_sec)
+            # 舊資料的畫面已過期，新資料與後續請求在同一條佇列內。
             return False
         seq = int(latest.get("seq", -1))
         if seq <= int(self._minimap_last_applied_seq):
             return False
         self._minimap_last_applied_seq = seq
+        self._minimap_wait_since = time.perf_counter() if seq < self._minimap_compute_request_seq else None
         self._apply_minimap_async_snapshot(latest)
         return True
 
@@ -9399,7 +10512,6 @@ class MainUI(QWidget):
         self._minimap_async_ready = False
         try:
             self._queue_replace_latest(self._minimap_request_queue, {"cmd": "stop"})
-            self._queue_replace_latest(self._minimap_source_queue, {"cmd": "stop"})
         except Exception:
             pass
         try:
@@ -9412,7 +10524,7 @@ class MainUI(QWidget):
                 process.join(timeout=0.5)
         except Exception:
             pass
-        for q in (self._minimap_source_queue, self._minimap_request_queue, self._minimap_result_queue):
+        for q in (self._minimap_request_queue, self._minimap_result_queue):
             try:
                 q.close()
                 q.cancel_join_thread()
@@ -9968,7 +11080,10 @@ class MainUI(QWidget):
             self._poll_minimap_async_result()
             return
 
-        # process 不可用時保留舊同步 fallback。
+        self._refresh_minimap_sync(sec)
+
+    def _refresh_minimap_sync(self, sec):
+        # 背景程序未啟動或中途結束時，播放和手動定位都要更新。
         units = self._minimap_units_at(sec)
 
         # 全域時間軸決定地圖。若 replay 沒有 map_change event，才退回最新 metadata。
@@ -10003,6 +11118,13 @@ class MainUI(QWidget):
 
         # 先收 worker 已完成的 frame；沒有新 frame 時沿用上一幀，不阻塞 UI。
         self._poll_minimap_async_result()
+        # 背景程序仍存活但不再回傳畫面時，停止累積請求。暫停定位也要補畫。
+        if (self._minimap_async_ready and self._minimap_wait_since is not None
+                and time.perf_counter() - self._minimap_wait_since > 3.0):
+            self._minimap_async_ready = False
+            self._minimap_async_last_error = "小地圖等待畫面逾時，改用同步更新"
+            if not self.damage_playback_running:
+                self.refresh_minimap_for_time(force=True)
 
         if not self.damage_playback_running:
             return
@@ -10012,7 +11134,8 @@ class MainUI(QWidget):
             time.perf_counter() - self.damage_playback_wall_t0
         ) * self.damage_playback_speed
         sec = min(max(sec, self.damage_playback_range_start), self.damage_playback_range_end)
-        self._request_minimap_async_frame(sec)
+        if not self._request_minimap_async_frame(sec):
+            self._refresh_minimap_sync(sec)
 
     def on_minimap_unit_selected(self, unit):
         if not unit:
@@ -10095,9 +11218,9 @@ class MainUI(QWidget):
         vbox.addWidget(close_btn)
         dialog.exec()
 
-    def apply_did_filter(self, *_args, playback_tick=False):
+    def apply_did_filter(self, *_args, playback_tick=False, seeking=False):
         """同時套用攻方 SID 與受方 DID 篩選。"""
-        selected_did_text = self.did_filter.currentText()
+        selected_did_text = self.did_filter.selected_text()
 
         did_value = self.did_filter.currentData()
         sid_value = self.sid_filter.currentData()
@@ -10170,8 +11293,10 @@ class MainUI(QWidget):
         filtered_raw = [d for d in filtered_raw if not d.get("is_damage_event")
                         or matches_replay_source(d, sid_value, self.show_zero_damage_checkbox.isChecked())]
 
-        # v1.4：最後疊加圖上圈選的 replay 時間區間。
-        # 這裡從 parsed_data/raw_data 的基礎篩選結果重新計算，所以清除圈選即可完整恢復。
+        # 先套用白色拉柄，再保留播放進度以外的區間資料供時間圖使用。
+        reuse_chart = ((playback_tick or seeking) and self.canvas.time_axis is not None
+                       and self._timeline_data is not None)
+        self._range_source = filtered_damage
         if self.damage_time_range is not None:
             range_start, range_end = self.damage_time_range
 
@@ -10182,6 +11307,10 @@ class MainUI(QWidget):
             filtered_damage = [d for d in filtered_damage if in_selected_range(d)]
             filtered_raw = [d for d in filtered_raw if in_selected_range(d)]
 
+            self.current_drop_filtered_raw = [d for d in self.current_drop_filtered_raw if in_selected_range(d)]
+            self.current_drop_data = [d for d in self.current_drop_data if in_selected_range(d)]
+
+        self._timeline_data = filtered_damage
         # v2.0：全域 playhead 是「時間上限」。
         # 例如滑到 60 秒，所有統計都使用 0～60 秒已發生的內容。
         if self.damage_playback_mode:
@@ -10211,7 +11340,10 @@ class MainUI(QWidget):
         self.update_drop_table()
         self.update_monster_drop_tree()
         self.update_group_tree()
-        self.refresh_chart()
+        if reuse_chart:
+            self.canvas.update()
+        else:
+            self.refresh_chart()
         self.update_hud_top5()
         # 播放中由獨立 60FPS timer 負責小地圖；seek/暫停/篩選變更仍立即刷新。
         if not (playback_tick and self.damage_playback_running):
@@ -10220,8 +11352,8 @@ class MainUI(QWidget):
 
     def get_active_filter_title(self):
         """圖表標題使用目前的攻方 / 受方篩選條件。"""
-        did_text = self.did_filter.currentText() or FILTER_ALL
-        sid_text = self.sid_filter.currentText() or FILTER_ALL
+        did_text = self.did_filter.selected_text() or FILTER_ALL
+        sid_text = self.sid_filter.selected_text() or FILTER_ALL
 
         did_is_all = did_text in (FILTER_ALL, FILTER_ALL_WITH_STAT)
         sid_is_all = sid_text == FILTER_ALL
@@ -10238,13 +11370,14 @@ class MainUI(QWidget):
 
     def on_bar_clicked(self):
         self.current_chart_mode = "bar"
-        # 橫條總傷害圖沒有時間軸，離開圈選互動；已選的時間範圍仍保留並套用統計。
-        if hasattr(self, "btn_select_range") and self.btn_select_range.isChecked():
-            self.btn_select_range.setChecked(False)
         self.refresh_chart()
 
     def on_line_clicked(self):
         self.current_chart_mode = "line"
+        self.refresh_chart()
+
+    def on_stacked_clicked(self):
+        self.current_chart_mode = "stacked"
         self.refresh_chart()
 
     def on_stairs_clicked(self):
@@ -10254,10 +11387,14 @@ class MainUI(QWidget):
 
 
     def refresh_chart(self):
+        self.canvas.time_axis = None
+        self.canvas.setToolTip("")
+        self._peak_layout = None
+        self.status_scrollbar.hide()
         if not hasattr(self, "current_filtered_data"):
             return
 
-        data = self.current_filtered_data
+        data = self._chart_rows()
         if not data:
             old_status = self.chart_status_text
             self.chart_status_text = (
@@ -10296,13 +11433,13 @@ class MainUI(QWidget):
             return
 
         # ==========================
-        # 如果是折線圖模式
+        # 依角色分色的時間圖
         # ==========================
-        if self.current_chart_mode == "line":
+        if self.current_chart_mode in ("line", "stacked"):
             self.toolbar.hide()
             if hasattr(self, "bar_scrollbar"):
                 self.bar_scrollbar.hide()
-            self.draw_line_chart()
+            self.draw_line_chart(stacked=self.current_chart_mode == "stacked")
             return
 
         # ==========================

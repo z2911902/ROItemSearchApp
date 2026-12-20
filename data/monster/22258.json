@@ -1,0 +1,650 @@
+{
+  "id": 22258,
+  "name": "深淵俄希托斯",
+  "spriteName": "BIO_ACIDUS_",
+  "availableServers": [
+    "kROM",
+    "twRO"
+  ],
+  "spriteUrl": "https://static.divine-pride.net/images/mobs/png/22258.png",
+  "spriteSheetUrl": "https://static.divine-pride.net/images/spritesheets/npc/22258.png",
+  "level": 265,
+  "baseExperience": 6690545,
+  "jobExperience": 4655421,
+  "expPenaltyTable": [
+    {
+      "level": 249,
+      "percent": 40,
+      "baseExperience": 2676218,
+      "jobExperience": 1862168
+    },
+    {
+      "level": 250,
+      "percent": 115,
+      "baseExperience": 7694126,
+      "jobExperience": 5353734
+    },
+    {
+      "level": 251,
+      "percent": 120,
+      "baseExperience": 8028654,
+      "jobExperience": 5586505
+    },
+    {
+      "level": 252,
+      "percent": 125,
+      "baseExperience": 8363181,
+      "jobExperience": 5819276
+    },
+    {
+      "level": 253,
+      "percent": 130,
+      "baseExperience": 8697708,
+      "jobExperience": 6052047
+    },
+    {
+      "level": 254,
+      "percent": 135,
+      "baseExperience": 9032235,
+      "jobExperience": 6284818
+    },
+    {
+      "level": 255,
+      "percent": 140,
+      "baseExperience": 9366763,
+      "jobExperience": 6517589
+    },
+    {
+      "level": 256,
+      "percent": 135,
+      "baseExperience": 9032235,
+      "jobExperience": 6284818
+    },
+    {
+      "level": 257,
+      "percent": 130,
+      "baseExperience": 8697708,
+      "jobExperience": 6052047
+    },
+    {
+      "level": 258,
+      "percent": 125,
+      "baseExperience": 8363181,
+      "jobExperience": 5819276
+    },
+    {
+      "level": 259,
+      "percent": 120,
+      "baseExperience": 8028654,
+      "jobExperience": 5586505
+    },
+    {
+      "level": 260,
+      "percent": 115,
+      "baseExperience": 7694126,
+      "jobExperience": 5353734
+    },
+    {
+      "level": 261,
+      "percent": 110,
+      "baseExperience": 7359599,
+      "jobExperience": 5120963
+    },
+    {
+      "level": 262,
+      "percent": 105,
+      "baseExperience": 7025072,
+      "jobExperience": 4888192
+    },
+    {
+      "level": 265,
+      "percent": 100,
+      "baseExperience": 6690545,
+      "jobExperience": 4655421
+    },
+    {
+      "level": 266,
+      "percent": 100,
+      "baseExperience": 6690545,
+      "jobExperience": 4655421
+    },
+    {
+      "level": 271,
+      "percent": 95,
+      "baseExperience": 6356017,
+      "jobExperience": 4422649
+    },
+    {
+      "level": 276,
+      "percent": 90,
+      "baseExperience": 6021490,
+      "jobExperience": 4189878
+    },
+    {
+      "level": 281,
+      "percent": 85,
+      "baseExperience": 5686963,
+      "jobExperience": 3957107
+    },
+    {
+      "level": 286,
+      "percent": 60,
+      "baseExperience": 4014327,
+      "jobExperience": 2793252
+    },
+    {
+      "level": 291,
+      "percent": 35,
+      "baseExperience": 2341690,
+      "jobExperience": 1629397
+    },
+    {
+      "level": 296,
+      "percent": 10,
+      "baseExperience": 669054,
+      "jobExperience": 465542
+    }
+  ],
+  "race": "Dragon",
+  "element": "Wind 2",
+  "elementLevel": 2,
+  "size": "Large",
+  "type": "Boss",
+  "aiFlags": [],
+  "aiFlagDetails": null,
+  "attributes": [
+    "Taking only 10% of the damage dealt to it"
+  ],
+  "health": 171678990,
+  "magicHealth": null,
+  "attackRange": "34.336 - 51.209",
+  "magicAttackRange": "13.247 - 24.048",
+  "range": 2,
+  "def": 592,
+  "mDef": 259,
+  "hit": 753,
+  "flee": 856,
+  "criticalHit": null,
+  "speed": 5,
+  "attackSpeed": 1.3,
+  "res": 2412,
+  "mRes": 1768,
+  "str": 325,
+  "agi": 288,
+  "vit": 442,
+  "int": 382,
+  "dex": 421,
+  "luk": 383,
+  "elementResistances": [
+    {
+      "element": "Neutral",
+      "percentage": 100
+    },
+    {
+      "element": "Water",
+      "percentage": 80
+    },
+    {
+      "element": "Earth",
+      "percentage": 175
+    },
+    {
+      "element": "Fire",
+      "percentage": 100
+    },
+    {
+      "element": "Wind",
+      "percentage": 0
+    },
+    {
+      "element": "Poison",
+      "percentage": 150
+    },
+    {
+      "element": "Holy",
+      "percentage": 100
+    },
+    {
+      "element": "Dark",
+      "percentage": 100
+    },
+    {
+      "element": "Ghost",
+      "percentage": 100
+    },
+    {
+      "element": "Undead",
+      "percentage": 100
+    }
+  ],
+  "drops": [
+    {
+      "itemId": 1035,
+      "itemName": "龍牙",
+      "slots": 0,
+      "displayName": "龍牙",
+      "itemIconUrl": null,
+      "sellPrice": 181,
+      "probability": 0.15,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1035",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1000322,
+      "itemName": "乙太星塵",
+      "slots": 0,
+      "displayName": "乙太星塵",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": 0.02,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1000322",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1001550,
+      "itemName": "深淵寶石破片",
+      "slots": 0,
+      "displayName": "深淵寶石破片",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": 0.035,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1001550",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1001551,
+      "itemName": "時空寶石破片",
+      "slots": 0,
+      "displayName": "時空寶石破片",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": 0.035,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1001551",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1001552,
+      "itemName": "深淵魔力寶石",
+      "slots": 0,
+      "displayName": "深淵魔力寶石",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": 0.0075,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1001552",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1001553,
+      "itemName": "時空魔力寶石",
+      "slots": 0,
+      "displayName": "時空魔力寶石",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": 0.0075,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1001553",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1001554,
+      "itemName": "深淵魔力符文礦石",
+      "slots": 0,
+      "displayName": "深淵魔力符文礦石",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": 0.0025,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1001554",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    }
+  ],
+  "mvpDrops": [],
+  "dropVersions": {
+    "default": [
+      {
+        "itemId": 1035,
+        "itemName": "龍牙",
+        "slots": 0,
+        "displayName": "龍牙",
+        "itemIconUrl": null,
+        "sellPrice": 181,
+        "probability": 0.15,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1035",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1000322,
+        "itemName": "乙太星塵",
+        "slots": 0,
+        "displayName": "乙太星塵",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.02,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1000322",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001550,
+        "itemName": "深淵寶石破片",
+        "slots": 0,
+        "displayName": "深淵寶石破片",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.035,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001550",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001551,
+        "itemName": "時空寶石破片",
+        "slots": 0,
+        "displayName": "時空寶石破片",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.035,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001551",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001552,
+        "itemName": "深淵魔力寶石",
+        "slots": 0,
+        "displayName": "深淵魔力寶石",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.0075,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001552",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001553,
+        "itemName": "時空魔力寶石",
+        "slots": 0,
+        "displayName": "時空魔力寶石",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.0075,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001553",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001554,
+        "itemName": "深淵魔力符文礦石",
+        "slots": 0,
+        "displayName": "深淵魔力符文礦石",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.0025,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001554",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      }
+    ],
+    "kRO 2023": [
+      {
+        "itemId": 1035,
+        "itemName": "龍牙",
+        "slots": 0,
+        "displayName": "龍牙",
+        "itemIconUrl": null,
+        "sellPrice": 181,
+        "probability": 0.15,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1035",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1000322,
+        "itemName": "乙太星塵",
+        "slots": 0,
+        "displayName": "乙太星塵",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.02,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1000322",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001550,
+        "itemName": "深淵寶石破片",
+        "slots": 0,
+        "displayName": "深淵寶石破片",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.035,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001550",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001551,
+        "itemName": "時空寶石破片",
+        "slots": 0,
+        "displayName": "時空寶石破片",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.035,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001551",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001552,
+        "itemName": "深淵魔力寶石",
+        "slots": 0,
+        "displayName": "深淵魔力寶石",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.0075,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001552",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001553,
+        "itemName": "時空魔力寶石",
+        "slots": 0,
+        "displayName": "時空魔力寶石",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.0075,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001553",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1001554,
+        "itemName": "深淵魔力符文礦石",
+        "slots": 0,
+        "displayName": "深淵魔力符文礦石",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": 0.0025,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001554",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      }
+    ]
+  },
+  "mvpDropVersions": {},
+  "mapSpecificDrops": [],
+  "mapDropVersions": {
+    "default": []
+  },
+  "spawns": [
+    {
+      "mapId": 0,
+      "mapName": "bl_depth2",
+      "mapDisplayName": "生物圈深層-深淵",
+      "quantity": 30,
+      "minLevel": null,
+      "maxLevel": null,
+      "mapDetailUrl": "/database/map/bl_depth2",
+      "respawnTime": 5000
+    }
+  ],
+  "skills": [],
+  "statsVersions": {
+    "default": {
+      "level": 265,
+      "race": "Dragon",
+      "element": "Wind 2",
+      "elementLevel": 2,
+      "size": "Large",
+      "str": 325,
+      "agi": 288,
+      "vit": 442,
+      "int": 382,
+      "dex": 421,
+      "luk": 383,
+      "health": 171678990,
+      "def": 592,
+      "mDef": 259,
+      "range": 2,
+      "attackRange": "34.336 - 51.209",
+      "magicAttackRange": "13.247 - 24.048",
+      "hit": 753,
+      "flee": 856,
+      "res": 2412,
+      "mRes": 1768,
+      "speed": 5,
+      "attackSpeed": 1.3
+    }
+  },
+  "spawnVersions": {
+    "default": [
+      {
+        "mapId": 0,
+        "mapName": "bl_depth2",
+        "mapDisplayName": "生物圈深層-深淵",
+        "quantity": 30,
+        "minLevel": null,
+        "maxLevel": null,
+        "mapDetailUrl": "/database/map/bl_depth2",
+        "respawnTime": 5000
+      }
+    ]
+  },
+  "skillVersions": {},
+  "history": [],
+  "otherServers": [],
+  "region": "twRO",
+  "adminData": null
+}

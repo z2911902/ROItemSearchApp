@@ -263,3 +263,13 @@ __marimo__/
 !/docs/anonymous-chat.md
 /docs
 /tests
+
+# Standalone trigger scanner and its regression tests
+!/輔助py/
+/輔助py/*
+!/輔助py/trigger_scanner.py
+!/輔助py/觸發能力辨識.py
+!/tests/
+/tests/*
+!/tests/test_attack_triggers.py
+/輔助py

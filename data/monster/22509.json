@@ -1,0 +1,425 @@
+{
+  "id": 22509,
+  "name": "M.SC-3941",
+  "spriteName": "CH1_SC",
+  "availableServers": [
+    "dpRO",
+    "kROM"
+  ],
+  "spriteUrl": "https://static.divine-pride.net/images/mobs/png/22509.png",
+  "spriteSheetUrl": "https://static.divine-pride.net/images/spritesheets/npc/22509.png",
+  "level": 270,
+  "baseExperience": 0,
+  "jobExperience": 0,
+  "expPenaltyTable": [
+    {
+      "level": 254,
+      "percent": 40,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 255,
+      "percent": 115,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 256,
+      "percent": 120,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 257,
+      "percent": 125,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 258,
+      "percent": 130,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 259,
+      "percent": 135,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 260,
+      "percent": 140,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 261,
+      "percent": 135,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 262,
+      "percent": 130,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 263,
+      "percent": 125,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 264,
+      "percent": 120,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 265,
+      "percent": 115,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 266,
+      "percent": 110,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 267,
+      "percent": 105,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 270,
+      "percent": 100,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 271,
+      "percent": 100,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 276,
+      "percent": 95,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 281,
+      "percent": 90,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 286,
+      "percent": 85,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 291,
+      "percent": 60,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 296,
+      "percent": 35,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 301,
+      "percent": 10,
+      "baseExperience": 0,
+      "jobExperience": 0
+    }
+  ],
+  "race": "Demon",
+  "element": "Poison 4",
+  "elementLevel": 4,
+  "size": "Medium",
+  "type": "Normal",
+  "aiFlags": [],
+  "aiFlagDetails": null,
+  "attributes": [],
+  "health": 113920556,
+  "magicHealth": null,
+  "attackRange": null,
+  "magicAttackRange": null,
+  "range": null,
+  "def": 518,
+  "mDef": 780,
+  "hit": null,
+  "flee": null,
+  "criticalHit": null,
+  "speed": 6.67,
+  "attackSpeed": 2.38,
+  "res": 0,
+  "mRes": 0,
+  "str": null,
+  "agi": null,
+  "vit": null,
+  "int": null,
+  "dex": null,
+  "luk": null,
+  "elementResistances": [
+    {
+      "element": "Neutral",
+      "percentage": 100
+    },
+    {
+      "element": "Water",
+      "percentage": 125
+    },
+    {
+      "element": "Earth",
+      "percentage": 125
+    },
+    {
+      "element": "Fire",
+      "percentage": 125
+    },
+    {
+      "element": "Wind",
+      "percentage": 125
+    },
+    {
+      "element": "Poison",
+      "percentage": 0
+    },
+    {
+      "element": "Holy",
+      "percentage": 50
+    },
+    {
+      "element": "Dark",
+      "percentage": 50
+    },
+    {
+      "element": "Ghost",
+      "percentage": 50
+    },
+    {
+      "element": "Undead",
+      "percentage": 0
+    }
+  ],
+  "drops": [
+    {
+      "itemId": 1001997,
+      "itemName": "警戒魔力粉",
+      "slots": 0,
+      "displayName": "警戒魔力粉",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": null,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1001997",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1002014,
+      "itemName": "異質魔力符文碎片",
+      "slots": 0,
+      "displayName": "異質魔力符文碎片",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": null,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1002014",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 510140,
+      "itemName": "被侵蝕的短劍",
+      "slots": 2,
+      "displayName": "被侵蝕的短劍 [2]",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": null,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/510140",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    },
+    {
+      "itemId": 1002011,
+      "itemName": "零秩序魔力符文碎片",
+      "slots": 0,
+      "displayName": "零秩序魔力符文碎片",
+      "itemIconUrl": null,
+      "sellPrice": null,
+      "probability": null,
+      "minQuantity": null,
+      "maxQuantity": null,
+      "dropType": "common",
+      "itemDetailUrl": "/database/item/1002011",
+      "isStealProtected": false,
+      "optionGroup": "G0",
+      "hasEnchant": false,
+      "enchantTooltip": null
+    }
+  ],
+  "mvpDrops": [],
+  "dropVersions": {
+    "default": [
+      {
+        "itemId": 1001997,
+        "itemName": "警戒魔力粉",
+        "slots": 0,
+        "displayName": "警戒魔力粉",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": null,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1001997",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1002014,
+        "itemName": "異質魔力符文碎片",
+        "slots": 0,
+        "displayName": "異質魔力符文碎片",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": null,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1002014",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 510140,
+        "itemName": "被侵蝕的短劍",
+        "slots": 2,
+        "displayName": "被侵蝕的短劍 [2]",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": null,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/510140",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      },
+      {
+        "itemId": 1002011,
+        "itemName": "零秩序魔力符文碎片",
+        "slots": 0,
+        "displayName": "零秩序魔力符文碎片",
+        "itemIconUrl": null,
+        "sellPrice": null,
+        "probability": null,
+        "minQuantity": null,
+        "maxQuantity": null,
+        "dropType": "common",
+        "itemDetailUrl": "/database/item/1002011",
+        "isStealProtected": false,
+        "optionGroup": "G0",
+        "hasEnchant": false,
+        "enchantTooltip": null
+      }
+    ]
+  },
+  "mvpDropVersions": {},
+  "mapSpecificDrops": [],
+  "mapDropVersions": {
+    "default": []
+  },
+  "spawns": [
+    {
+      "mapId": 0,
+      "mapName": "ch1zero1",
+      "mapDisplayName": "第2世界廢棄研究所零號細胞－洛克斯區",
+      "quantity": 60,
+      "minLevel": null,
+      "maxLevel": null,
+      "mapDetailUrl": "/database/map/ch1zero1",
+      "respawnTime": 5000
+    }
+  ],
+  "skills": [],
+  "statsVersions": {
+    "default": {
+      "level": 270,
+      "race": "Demon",
+      "element": "Poison 4",
+      "elementLevel": 4,
+      "size": "Medium",
+      "str": null,
+      "agi": null,
+      "vit": null,
+      "int": null,
+      "dex": null,
+      "luk": null,
+      "health": 113920556,
+      "def": 518,
+      "mDef": 780,
+      "range": null,
+      "attackRange": null,
+      "magicAttackRange": null,
+      "hit": null,
+      "flee": null,
+      "res": 0,
+      "mRes": 0,
+      "speed": 6.67,
+      "attackSpeed": 2.38
+    }
+  },
+  "spawnVersions": {
+    "default": [
+      {
+        "mapId": 0,
+        "mapName": "ch1zero1",
+        "mapDisplayName": "第2世界廢棄研究所零號細胞－洛克斯區",
+        "quantity": 60,
+        "minLevel": null,
+        "maxLevel": null,
+        "mapDetailUrl": "/database/map/ch1zero1",
+        "respawnTime": 5000
+      }
+    ]
+  },
+  "skillVersions": {},
+  "history": [],
+  "otherServers": [],
+  "region": "twRO",
+  "adminData": null
+}

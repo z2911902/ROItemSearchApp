@@ -1,0 +1,285 @@
+{
+  "id": 22527,
+  "name": "M.SC-0001",
+  "spriteName": "CH1_SC_1",
+  "availableServers": [
+    "dpRO",
+    "kROM"
+  ],
+  "spriteUrl": "https://static.divine-pride.net/images/mobs/png/22527.png",
+  "spriteSheetUrl": "https://static.divine-pride.net/images/spritesheets/npc/22527.png",
+  "level": 281,
+  "baseExperience": 0,
+  "jobExperience": 0,
+  "expPenaltyTable": [
+    {
+      "level": 265,
+      "percent": 40,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 266,
+      "percent": 115,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 267,
+      "percent": 120,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 268,
+      "percent": 125,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 269,
+      "percent": 130,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 270,
+      "percent": 135,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 271,
+      "percent": 140,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 272,
+      "percent": 135,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 273,
+      "percent": 130,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 274,
+      "percent": 125,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 275,
+      "percent": 120,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 276,
+      "percent": 115,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 277,
+      "percent": 110,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 278,
+      "percent": 105,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 281,
+      "percent": 100,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 282,
+      "percent": 100,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 287,
+      "percent": 95,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 292,
+      "percent": 90,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 297,
+      "percent": 85,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 302,
+      "percent": 60,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 307,
+      "percent": 35,
+      "baseExperience": 0,
+      "jobExperience": 0
+    },
+    {
+      "level": 312,
+      "percent": 10,
+      "baseExperience": 0,
+      "jobExperience": 0
+    }
+  ],
+  "race": "Demon",
+  "element": "Poison 4",
+  "elementLevel": 4,
+  "size": "Medium",
+  "type": "Normal",
+  "aiFlags": [],
+  "aiFlagDetails": null,
+  "attributes": [],
+  "health": 455879766,
+  "magicHealth": null,
+  "attackRange": null,
+  "magicAttackRange": null,
+  "range": null,
+  "def": 727,
+  "mDef": 1126,
+  "hit": null,
+  "flee": null,
+  "criticalHit": null,
+  "speed": 8.33,
+  "attackSpeed": 2.98,
+  "res": 0,
+  "mRes": 0,
+  "str": null,
+  "agi": null,
+  "vit": null,
+  "int": null,
+  "dex": null,
+  "luk": null,
+  "elementResistances": [
+    {
+      "element": "Neutral",
+      "percentage": 100
+    },
+    {
+      "element": "Water",
+      "percentage": 125
+    },
+    {
+      "element": "Earth",
+      "percentage": 125
+    },
+    {
+      "element": "Fire",
+      "percentage": 125
+    },
+    {
+      "element": "Wind",
+      "percentage": 125
+    },
+    {
+      "element": "Poison",
+      "percentage": 0
+    },
+    {
+      "element": "Holy",
+      "percentage": 50
+    },
+    {
+      "element": "Dark",
+      "percentage": 50
+    },
+    {
+      "element": "Ghost",
+      "percentage": 50
+    },
+    {
+      "element": "Undead",
+      "percentage": 0
+    }
+  ],
+  "drops": [],
+  "mvpDrops": [],
+  "dropVersions": {},
+  "mvpDropVersions": {},
+  "mapSpecificDrops": [],
+  "mapDropVersions": {
+    "default": []
+  },
+  "spawns": [
+    {
+      "mapId": 0,
+      "mapName": "ch1zero3",
+      "mapDisplayName": "第2世界廢棄研究所零號細胞－比塔區",
+      "quantity": 65,
+      "minLevel": null,
+      "maxLevel": null,
+      "mapDetailUrl": "/database/map/ch1zero3",
+      "respawnTime": 5000
+    }
+  ],
+  "skills": [],
+  "statsVersions": {
+    "default": {
+      "level": 281,
+      "race": "Demon",
+      "element": "Poison 4",
+      "elementLevel": 4,
+      "size": "Medium",
+      "str": null,
+      "agi": null,
+      "vit": null,
+      "int": null,
+      "dex": null,
+      "luk": null,
+      "health": 455879766,
+      "def": 727,
+      "mDef": 1126,
+      "range": null,
+      "attackRange": null,
+      "magicAttackRange": null,
+      "hit": null,
+      "flee": null,
+      "res": 0,
+      "mRes": 0,
+      "speed": 8.33,
+      "attackSpeed": 2.98
+    }
+  },
+  "spawnVersions": {
+    "default": [
+      {
+        "mapId": 0,
+        "mapName": "ch1zero3",
+        "mapDisplayName": "第2世界廢棄研究所零號細胞－比塔區",
+        "quantity": 65,
+        "minLevel": null,
+        "maxLevel": null,
+        "mapDetailUrl": "/database/map/ch1zero3",
+        "respawnTime": 5000
+      }
+    ]
+  },
+  "skillVersions": {},
+  "history": [],
+  "otherServers": [],
+  "region": "twRO",
+  "adminData": null
+}

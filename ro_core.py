@@ -2794,6 +2794,7 @@ class EquipmentSlotInput:
     grade: int = 0
     cards: list[str] = field(default_factory=list)
     note: str = ""
+    attack_triggers: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -3557,6 +3558,13 @@ def calculate_equipment_effects(
             )
             add_effect_lines(effect_dict, lines, f"{slot.part_name}：詞條")
 
+        for item_name, calls in slot.attack_triggers:
+            lines = _parse_effect_block_for_equipment_calc(
+                calls, request, data, grade=slot.grade,
+                current_location_slot=slot.slot_id, context=context, dependencies=dependencies,
+            )
+            add_effect_lines(effect_dict, lines, f"觸發能力：{item_name}（{slot.part_name}）")
+
     # 比照 Desktop，直接由名稱收集已裝備 ID（裝備 + 卡片）。
     equipped_ids: set[int] = set()
     for slot in request.slots:
@@ -3971,6 +3979,8 @@ def equipment_effect_request_from_dict(payload: Any) -> EquipmentEffectRequest:
                 grade=int(raw_slot.get("grade", 0) or 0),
                 cards=[str(x) for x in (raw_slot.get("cards", []) or [])],
                 note=str(raw_slot.get("note", "") or ""),
+                attack_triggers=[(str(name), str(calls)) for name, calls in
+                                 (raw_slot.get("attack_triggers") or [])],
             )
         )
 
