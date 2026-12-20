@@ -1,6 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
 # 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
-Version = "v0.10.17-261211"
+Version = "v0.10.18-261213"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -177,6 +177,23 @@ def _apply_application_icon(app):
         app.setWindowIcon(icon)
 
 
+def _startup_action_row(dialog):
+    """Keep the user's launch choice across module imports and update retries."""
+    if not hasattr(dialog, "replay_button"):
+        row = QHBoxLayout()
+        button = QPushButton("進入重播檔傷害表", dialog)
+        button.setCheckable(True)
+        button.setAutoDefault(False)
+        button.setToolTip("本次更新完成後只開啟重播檔傷害表。再按一次取消。")
+        button.toggled.connect(lambda checked: button.setText(
+            "已選擇：更新後只開傷害表" if checked else "進入重播檔傷害表"))
+        row.addWidget(button)
+        dialog.layout().insertLayout(1, row)
+        dialog.replay_button = button
+        dialog.startup_actions = row
+    return dialog.startup_actions
+
+
 # Early launch acknowledgement: display a small Qt window BEFORE importing the
 # heavier application modules, so users can see that the process has started.
 # Keep this block light and avoid touching application data or project files.
@@ -232,6 +249,7 @@ if __name__ == "__main__" and (len(sys.argv) <= 1 or sys.argv[1] != "rrf"):
             self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
             layout.addWidget(self.label)
             layout.addWidget(self.text)
+            _startup_action_row(self)
             self.append_text("正在載入程式模組，請稍候...")
 
         def append_text(self, msg: str):
@@ -684,6 +702,20 @@ def get_app_base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def _launch_after_data_update():
+    """Start a fresh desktop process without replacing the running Qt process."""
+    base = get_app_base_dir()
+    args = [sys.executable]
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        # A PyInstaller restart must not depend on the old process's runtime.
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    else:
+        args.append(os.path.abspath(__file__))
+    args.extend(sys.argv[1:])
+    return subprocess.Popen(args, cwd=base, env=env)
+
+
 def get_config_path():
     """回傳共用設定檔路徑。"""
     data_dir = os.path.join(get_app_base_dir(), "data")
@@ -1092,7 +1124,7 @@ def add_download_source_selector(dialog):
     # The early launch window is reused by the controller after imports finish.
     if hasattr(dialog, "download_source_combo"):
         return
-    row = QHBoxLayout()
+    row = _startup_action_row(dialog)
     label = QLabel("下載來源")
     combo = QComboBox()
     combo.addItem("自動（Page → raw → NAS）", None)
@@ -1104,9 +1136,8 @@ def add_download_source_selector(dialog):
     )
     combo.setEnabled(False)
     label.setBuddy(combo)
-    row.addWidget(label)
-    row.addWidget(combo, 1)
-    dialog.layout().insertLayout(1, row)
+    row.insertWidget(0, label)
+    row.insertWidget(1, combo, 1)
     dialog.download_source_label = label
     dialog.download_source_combo = combo
 
@@ -10305,7 +10336,7 @@ class ItemSearchApp(QWidget):
     def _reset_workspace_tab_layout(self):
         defaults = {
             "left": ("character", "equipment", "buff"),
-            "center": ("search", "function"),
+            "center": ("search", "function", "triggers"),
             "right": ("current_effect", "set_effect", "total_effect", "damage", "defense"),
         }
         self._restoring_workspace_tabs = True
@@ -10377,7 +10408,7 @@ class ItemSearchApp(QWidget):
         palette = self.palette()
         color = palette.color(QPalette.WindowText).name()
         tab_icons = {
-            "character": "character", "equipment": "equipment", "buff": "buff",
+            "character": "character", "equipment": "equipment", "buff": "buff", "triggers": "damage",
             "search": "search", "function": "function",
             "current_effect": "effect", "set_effect": "combo", "total_effect": "total",
             "damage": "damage", "defense": "defense",
@@ -12348,7 +12379,7 @@ class ItemSearchApp(QWidget):
 
 
     def recompile(self, program_update_info=None):
-        data_folder = os.path.join(os.getcwd(), "data")
+        data_folder = os.path.join(get_app_base_dir(), "data")
         program_update_info = program_update_info or {}
 
         items = build_data_update_items(
@@ -12438,8 +12469,8 @@ class ItemSearchApp(QWidget):
 
                 if selected_files:
                     QMessageBox.information(self, tr("message.title.done"), "即將重新啟動並更新資料；線上資料通過雜湊驗證後才會替換原檔。")
-                    python = sys.executable
-                    os.execl(python, python, *sys.argv)
+                    self._restart_for_data_update = True
+                    self.close()
                 else:
                     QMessageBox.information(self, tr("message.title.done"), tr("message.no_data_files_to_delete"))
             except Exception as e:
@@ -13014,6 +13045,107 @@ class ItemSearchApp(QWidget):
         self.custom_calc_box.setHtml(self.generate_highlighted_html(final_output))
         return final_output
 
+    def _build_trigger_tab(self):
+        from attack_triggers import FILENAME, read_triggers
+
+        self.trigger_page = QWidget()
+        layout = QVBoxLayout(self.trigger_page)
+        self.trigger_search = QLineEdit()
+        self.trigger_search.setPlaceholderText("搜尋物品、部位、條件或能力")
+        self.trigger_search.textChanged.connect(self._filter_trigger_list)
+        layout.addWidget(self.trigger_search)
+        self.trigger_hint = QLabel()
+        self.trigger_hint.setWordWrap(True)
+        layout.addWidget(self.trigger_hint)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        panel = QWidget()
+        self.trigger_list = QVBoxLayout(panel)
+        self.trigger_list.setAlignment(Qt.AlignTop)
+        self.trigger_list.setContentsMargins(6, 6, 6, 6)
+        scroll.setWidget(panel)
+        layout.addWidget(scroll, 1)
+        self.trigger_checks = {}
+        self._active_attack_triggers = {}
+        self._trigger_loadout = None
+        try:
+            self._trigger_rows = read_triggers(
+                (Path(get_app_base_dir()) / "data" / FILENAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            self._trigger_rows = {}
+            self.trigger_hint.setText(f"無法載入 {FILENAME}，請檢查資料檔。")
+            self.trigger_hint.setToolTip(str(exc))
+        return self.trigger_page
+
+    def _filter_trigger_list(self, *_):
+        keyword = self.trigger_search.text().strip().casefold()
+        for box, row, text, calls in self.trigger_checks.values():
+            row.setVisible(keyword in text)
+
+    def _trigger_selection_changed(self, *_):
+        self._active_attack_triggers = {
+            key: calls for key, (box, row, text, calls) in self.trigger_checks.items()
+            if box.isEnabled() and box.isChecked()
+        }
+        self._update_trigger_count()
+        self.trigger_total_effect_update()
+
+    def _update_trigger_count(self):
+        tabs, index = self._workspace_tabs_for_page(self.trigger_page)
+        if tabs is not None:
+            tabs.setTabText(index, f"觸發能力 ({len(self._active_attack_triggers)})")
+            tabs.tabBar().schedule_fit()
+
+    def _refresh_trigger_list(self, slots, refine_inputs):
+        from attack_triggers import equipped_triggers, missing_items
+
+        signature = [(s.part_name, s.equip_name, tuple(s.cards), s.grade,
+                      refine_inputs.get(s.slot_id)) for s in slots]
+        if signature == self._trigger_loadout or not self._trigger_rows:
+            return
+        self._trigger_loadout = signature
+        self._active_attack_triggers.clear()
+        self.trigger_checks.clear()
+        while self.trigger_list.count():
+            widget = self.trigger_list.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        parts = {s.part_name: s for s in slots}
+        for key, calls in equipped_triggers(self._trigger_rows, self.parsed_items, slots):
+            part, position, name, source, groups = key
+            slot = parts[part]
+            location = f"{part} 卡槽 {position}" if position else part
+            effects = parse_lua_effects_with_variables(
+                calls, refine_inputs, {}, slot.grade, unit_map, size_map, effect_map,
+                current_location_slot=slot.slot_id) if calls else []
+            row = QWidget()
+            group = QVBoxLayout(row)
+            group.setContentsMargins(0, 3, 0, 7)
+            group.setSpacing(4)
+            box = QCheckBox(f"【{location}】{name}")
+            missing = missing_items(groups, slots)
+            box.setEnabled(not missing and any(not line.startswith(("❌", "✅")) for line in effects))
+            box.toggled.connect(self._trigger_selection_changed)
+            group.addWidget(box)
+            if groups:
+                requirement = " 或 ".join("、".join(group) for group in groups)
+                reason = QLabel("尚缺搭配　" + "、".join(missing) if missing else "搭配已齊　" + requirement)
+                reason.setWordWrap(True)
+                group.addWidget(reason)
+            summary = "、".join(effects) if effects else "無可套用數值"
+            label = QLabel(source + ("\n套用時　" + summary if len(effects) <= 5 else "\n詳細數值請看提示"))
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            label.setToolTip("\n".join(effects))
+            group.addWidget(label)
+            self.trigger_list.addWidget(row)
+            self.trigger_checks[key] = (box, row, (box.text() + source + summary + str(groups)).casefold(), calls)
+        self.trigger_hint.setText(
+            "勾選模擬已發動的效果，請確認套裝、階級與精煉條件。換裝後會清除勾選。"
+            if self.trigger_checks else "裝備具有攻擊觸發效果的物品、卡片或附魔後，會在這裡列出能力。")
+        self._filter_trigger_list()
+        self._update_trigger_count()
+
     def build_core_equipment_effect_request(self, get_values=None, refine_inputs=None):
         """Snapshot Qt controls into a Qt-free request object.
 
@@ -13054,6 +13186,12 @@ class ItemSearchApp(QWidget):
                     note=(ui["note"].toPlainText().strip() if "note" in ui else ""),
                 )
             )
+
+        if hasattr(self, "trigger_page") and hasattr(self, "parsed_items"):
+            self._refresh_trigger_list(slots, refine_inputs)
+            if self._active_attack_triggers:
+                from attack_triggers import apply_selected
+                apply_selected(slots, self._active_attack_triggers)
 
         enabled_skill_names = [
             name
@@ -13662,16 +13800,31 @@ class ItemSearchApp(QWidget):
             event.ignore()
             return
         self._close_confirmation_active = True
-        if getattr(self, "_skip_close_confirm", False):
+        restarting = getattr(self, "_restart_for_data_update", False)
+        if restarting or getattr(self, "_skip_close_confirm", False):
+            self._restart_for_data_update = False
             try:
                 self._persist_workspace_session()
+                self.save_config()
             except Exception as exc:
                 QMessageBox.warning(self, "工作空間儲存失敗", str(exc))
                 self._finish_close_confirmation(False)
                 event.ignore()
                 return
-            # 同時保存三欄寬度、分頁位置與目前選中的分頁。
-            self.save_config()
+            if restarting:
+                try:
+                    _launch_after_data_update()
+                except OSError as exc:
+                    self._finish_close_confirmation(False)
+                    event.ignore()
+                    QMessageBox.critical(
+                        self, "無法重新啟動",
+                        f"資料更新仍待處理，原視窗已保留。可關閉程式後手動重新開啟。\n"
+                        f"啟動程式：{sys.executable}\n工作目錄：{get_app_base_dir()}\n{exc}",
+                    )
+                    return
+                # Independent tool windows may otherwise keep the old app alive.
+                QTimer.singleShot(0, QApplication.instance().quit)
             self._finish_close_confirmation(True)
             event.accept()
             return
@@ -13705,6 +13858,20 @@ class ItemSearchApp(QWidget):
         else:
             self._finish_close_confirmation(False)
             event.ignore()
+
+    def restart_app(self):
+        """Save the current workspace, then start a fresh application process."""
+        try:
+            _launch_after_data_update()
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "無法重新啟動",
+                f"無法啟動新的程式程序，原視窗仍會保留。\n"
+                f"啟動程式：{sys.executable}\n工作目錄：{get_app_base_dir()}\n{exc}",
+            )
+            return
+        self._skip_close_confirm = True
+        self.close()
     
     def apply_character_build(self, build):
         if not isinstance(build, CoreCharacterBuild):
@@ -16147,6 +16314,7 @@ class ItemSearchApp(QWidget):
 
         # 分頁加入
         self.tab_widget.addTab(function_tab, tr("tab.function_commands"))
+        self.tab_widget.addTab(self._build_trigger_tab(), "觸發能力 (0)")
 
         # # ===== 中間：RO 傷害視覺化（本機 GRF，唯讀） =====
         # # 僅在首次開啟分頁時建立 GRF 索引，避免拖慢主畫面初始化。
@@ -17023,6 +17191,7 @@ class ItemSearchApp(QWidget):
             "character": char_scroll,
             "equipment": equip_page,
             "buff": skill_page,
+            "triggers": self.trigger_page,
             "search": equip_tab,
             "function": function_tab,
             "current_effect": self.sim_effect_text,
@@ -17040,6 +17209,7 @@ class ItemSearchApp(QWidget):
             "character": "角色屬性及狀態設定",
             "equipment": "裝備與卡片配置",
             "buff": "技能、料理與輔助效果",
+            "triggers": "模擬目前裝備與卡槽的攻擊觸發能力",
             "search": "查找與檢視裝備資料",
             "function": "函數語法與效果編輯",
             "current_effect": "檢視效果解析",
@@ -17314,6 +17484,10 @@ class ItemSearchApp(QWidget):
         self.action_calculation_history = Damage_view_action
 
         menu_debug = menubar.addMenu(tr("menu.debug"))
+        self.action_restart_app = QAction("重新啟動", self)
+        self.action_restart_app.triggered.connect(self.restart_app)
+        menu_debug.addAction(self.action_restart_app)
+
         self.action_force_update_all = QAction("強制更新主程式與全部資料", self)
         self.action_force_update_all.setCheckable(True)
         self.action_force_update_all.setChecked(False)
@@ -19612,12 +19786,27 @@ class DesktopStartupController(QObject):
         if self._error or self._data is None:
             self._fail(self._error or "初始化未傳回完整資料。")
             return
+        self.loading.replay_button.setEnabled(False)
         try:
-            self._build_window(self._data)
+            if self.loading.replay_button.isChecked():
+                self._open_replay_viewer()
+            else:
+                self._build_window(self._data)
         except Exception as exc:
             self._fail(str(exc))
         finally:
             self._data = None
+
+    def _open_replay_viewer(self):
+        # Import only after InitWorker has finished updating the skill and item files.
+        self.loading.update_progress("資料載入完成，正在開啟重播檔傷害表…")
+        self.loading.repaint()
+        from RRF_compile_damage_view_raw_v4 import MainUI
+        viewer = MainUI()
+        viewer.show()
+        self.window = viewer
+        # window_shown is reserved for the editor's welcome dialog.
+        self._finish_handoff()
 
     def _build_window(self, data):
         self.loading.update_progress("正在建立主程式介面...")
@@ -19679,6 +19868,7 @@ class DesktopStartupController(QObject):
 
     def _fail(self, error):
         self._handoff_timer.stop()
+        self.loading.replay_button.setEnabled(True)
         self._error = str(error)
         if self.window is not None:
             self.window._workspace_startup_ready = False

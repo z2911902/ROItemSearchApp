@@ -646,6 +646,13 @@ class DesktopDataLoader:
             )
         if not parsed or not equipment:
             raise ValueError("物品或裝備效果資料為空，請檢查資料檔案。")
+        from attack_triggers import FILENAME, register_trigger_cards
+        trigger_file = self.data_dir / FILENAME
+        if trigger_file.is_file():
+            try:
+                register_trigger_cards(trigger_file.read_text(encoding="utf-8"), parsed, equipment)
+            except (OSError, UnicodeError) as exc:
+                self.log(f"略過攻擊觸發資料：{exc}")
         parsed = merge_rune_items(parsed, self.data_dir)
         parsed = resolve_name_conflicts(parsed, equipment)
         self.check_cancelled()
