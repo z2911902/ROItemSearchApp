@@ -952,6 +952,7 @@
 5228,AG_TWOHANDSTAFF,雙手杖使用熟練度,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 5229,AG_FLORAL_FLARE_ROAD,焰火之徑,magic,,,,,5,(50+Sklv*740+total_SPL*5)*BaseLv/100,3,5,,,,,,,,,,,,,,,,0,0
 5230,AG_ASTRAL_STRIKE,星際突襲,magic,0,,,,10,(300+Sklv*1800+total_SPL*3)*BaseLv/100,0,12,,,,,"1,9",,(400+Sklv*2100+total_SPL*3)*BaseLv/100,,,,,,,,,0,0
+5231,AG_ASTRAL_STRIKE_ATK,星際突襲_ATK,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 5232,AG_CLIMAX,魔力巔峰,,,,,,,,0,0,,,,,,,,,,,,,,,,0,0
 5233,AG_ROCK_DOWN,巨石降臨,magic,,,,,5,(Sklv*1550+total_SPL*5)*BaseLv/100,2,-5,,,,,,5232,(Sklv*1850+total_SPL*5)*BaseLv/100,,,,,,,,,0,0
 5234,AG_STORM_CANNON,暴風加農砲,magic,0,,,,5,(Sklv*1550+total_SPL*5)*BaseLv/100,4,-2,,,,,,5232,(Sklv*1850+total_SPL*5)*BaseLv/100,,,,,,,,,0,0

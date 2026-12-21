@@ -52,10 +52,9 @@ class ReplaySourceIndex:
             elif packet.header == 0x0117 and len(data) >= 18:
                 skill = int.from_bytes(data[2:4], 'little')
                 owner = int.from_bytes(data[4:8], 'little')
-                self.casts.setdefault(skill, []).append((time, owner))
+                self.casts.setdefault(skill, []).append((time, packet.index, owner))
         self.actors.discard(0)
         self.unit_times = {unit: [record['start'] for record in records] for unit, records in self.units.items()}
-        self.cast_times = {skill: [cast[0] for cast in casts] for skill, casts in self.casts.items()}
 
     def _add_actor(self, data):
         header = int.from_bytes(data[:2], 'little')
@@ -82,7 +81,23 @@ class ReplaySourceIndex:
         active[unit] = record
         return True
 
-    def resolve(self, source, skill, time):
+    def _cast_candidates(self, skill, time, index, window_ms, direction):
+        casts = self.casts.get(skill, ())
+        # Without a packet index, equal timestamps are eligible on either side.
+        split = (time, index) if index is not None else (time + 1,)
+        if direction != 'before':
+            stop = bisect_left(casts, split)
+            if stop and (window_ms is None or time - casts[stop - 1][0] <= window_ms):
+                start = bisect_left(casts, (casts[stop - 1][0],))
+                return sorted({owner for _, _, owner in casts[start:stop]})
+        if direction != 'after':
+            start = bisect_left(casts, split if index is not None else (time,))
+            if start < len(casts) and (window_ms is None or casts[start][0] - time <= window_ms):
+                stop = bisect_left(casts, (casts[start][0] + 1,))
+                return sorted({owner for _, _, owner in casts[start:stop]})
+        return []
+
+    def resolve(self, source, skill, time, *, index=None, window_ms=None, direction='after'):
         result = {'source': source, 'raw_source': source, 'source_status': 'unresolved',
                   'source_method': 'unresolved', 'source_candidates': []}
         records = self.units.get(source, [])
@@ -108,13 +123,10 @@ class ReplaySourceIndex:
             result.update(source_status='candidate', source_method='future_unit',
                           source_candidates=sorted({record['owner'] for record in records if record['start'] == records[0]['start']}))
         else:
-            casts = self.casts.get(skill, [])
-            cast_position = bisect_right(self.cast_times.get(skill, []), time) - 1
-            if cast_position >= 0:
-                latest = casts[cast_position][0]
-                first = bisect_right(self.cast_times[skill], latest - 1)
+            candidates = self._cast_candidates(skill, time, index, window_ms, direction)
+            if candidates:
                 result.update(source_status='candidate', source_method='cast_time',
-                              source_candidates=sorted({owner for _, owner in casts[first:cast_position + 1]}))
+                              source_candidates=candidates)
         return result
 
 
@@ -137,13 +149,26 @@ def format_motion_parameter(value):
     return str(value)
 
 
-def resolve_ground_skill_source(history, skill_id, source_id, time):
-    """Match desktop attribution, including the first cast at an equal timestamp."""
+def resolve_ground_skill_source(history, skill_id, source_id, time, *, index=None,
+                                window_ms=None, direction="after"):
+    """Match a skill event to a nearby ground cast using the selected direction."""
     if source_id >= 100000:
         return source_id
-    candidates = [cast for cast in history.get(skill_id, []) if cast['time'] <= time]
+    window_sec = None if window_ms is None else max(0, int(window_ms or 0)) / 1000.0
+    def eligible(cast):
+        delta = cast['time'] - time
+        valid = delta <= 0 if direction == "after" else (delta >= 0 if direction == "before" else True)
+        if index is not None and cast.get('index') is not None and abs(delta) < 1e-9:
+            if direction == "after":
+                valid = cast['index'] < index
+            elif direction == "before":
+                valid = cast['index'] > index
+        return valid and (window_sec is None or abs(delta) <= window_sec)
+    candidates = [cast for cast in history.get(skill_id, []) if eligible(cast)]
     if candidates:
-        return max(candidates, key=lambda cast: cast['time'])['sid']
+        if direction == "before":
+            return min(candidates, key=lambda cast: (cast['time'], cast.get('index', 0)))['sid']
+        return min(candidates, key=lambda cast: (abs(cast['time'] - time), -cast.get('index', 0)))['sid']
     return source_id
 
 def le_int(bs):

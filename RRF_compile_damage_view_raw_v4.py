@@ -2249,15 +2249,7 @@ def timestamp_to_ms(ts):
     return (((h * 60 + m) * 60) + s) * 1000 + ms
 
 
-def merge_with_true_sid(all_packets):
-    import time
-    t0 = time.perf_counter()
-    # --------------------------
-    # 你的原始程式碼開始
-    # --------------------------
-
-    GROUND_HISTORY = {}
-
+def decode_damage_packets(all_packets):
     # 第一階段：先 decode 所有封包
     for pkt in all_packets:
         if pkt["type"] == "GROUND":
@@ -2268,39 +2260,26 @@ def merge_with_true_sid(all_packets):
         elif pkt["type"] == "ACT3":
             pkt["decoded"] = decode_act3(pkt["hex"])
 
-    # 第二階段：順序掃描
-    for pkt in all_packets:
+    return all_packets
 
-        if pkt["decoded"] is None:
+
+def merge_with_true_sid(all_packets, window_ms=20, direction="after"):
+    """Pair fake skill sources with nearby ground skill packets."""
+    history = defaultdict(list)
+    for order, pkt in enumerate(all_packets):
+        dec = pkt.get("decoded")
+        if not dec:
             continue
-
         t = time_to_float(pkt["timestamp"])
-
         if pkt["type"] == "GROUND":
-            skill = pkt["decoded"]["skill_id"]
-            sid   = pkt["decoded"]["sid"]
-
-            if skill not in GROUND_HISTORY:
-                GROUND_HISTORY[skill] = []
-
-            GROUND_HISTORY[skill].append({
-                "sid": sid,
-                "time": t
+            history[dec["skill_id"]].append({
+                "sid": dec.get("sid", 0), "time": t, "index": order,
             })
-
-            if len(GROUND_HISTORY[skill]) > 20:
-                GROUND_HISTORY[skill].pop(0)
-
         elif pkt["type"] == "SKILL2":
-            decoded = pkt["decoded"]
-            decoded["sid"] = resolve_ground_skill_source(GROUND_HISTORY, decoded["skill_id"], decoded["sid"], t)
-
-    # --------------------------
-    # 你的原始程式碼結束
-    # --------------------------
-    t1 = time.perf_counter()
-    print(f"[merge_with_true_sid] 解析耗時: {(t1 - t0)*1000:.3f} ms")
-
+            dec["sid"] = resolve_ground_skill_source(
+                history, dec["skill_id"], dec.get("sid", 0), t,
+                index=order, window_ms=window_ms, direction=direction,
+            )
     return all_packets
 
 
@@ -4935,7 +4914,9 @@ class MainUI(QWidget):
 
         # ===== 增量解析需要保留的狀態 =====
         from collections import defaultdict
-        self.ground_history = defaultdict(list)   # 取代 merge_with_true_sid 裡的區域變數
+        self._ground_snapshot = None
+        self.ground_history = defaultdict(list)
+        self._damage_source_index = None
         self.raw_data = []
         self.target_statuses = {}
         self.monster_visibility_gaps = {}
@@ -5568,6 +5549,36 @@ class MainUI(QWidget):
         vbox.addWidget(self.show_packet_decode_checkbox)
 
         vbox.addSpacing(8)
+        vbox.addWidget(QLabel("地板技能與傷害來源配對"))
+        pairing_row = QHBoxLayout()
+        pairing_row.addWidget(QLabel("地板效果或傷害出現時間"))
+        self.ground_match_direction_combo = QComboBox(self.options_dialog)
+        self.ground_match_direction_combo.addItem("施放前後都配對", "both")
+        self.ground_match_direction_combo.addItem("只配對施放後", "after")
+        self.ground_match_direction_combo.addItem("只配對施放前", "before")
+        pairing_row.addWidget(self.ground_match_direction_combo, 1)
+        vbox.addLayout(pairing_row)
+        window_row = QHBoxLayout()
+        self.ground_match_ms_input = QSpinBox(self.options_dialog)
+        self.shared_ground_match_ms_input = QSpinBox(self.options_dialog)
+        for label, spin, default in (
+            ("一般效果與傷害", self.ground_match_ms_input, 20),
+            ("共用效果（134、298）", self.shared_ground_match_ms_input, 100),
+        ):
+            window_row.addWidget(QLabel(label))
+            spin.setRange(0, 5000)
+            spin.setSuffix(" 毫秒")
+            spin.setValue(default)
+            spin.setKeyboardTracking(False)
+            spin.setToolTip("與施放時間的最大差距。選擇前後都配對時，兩側各套用此值。")
+            window_row.addWidget(spin)
+            spin.valueChanged.connect(self._on_ground_pairing_changed)
+        vbox.addLayout(window_row)
+        vbox.addWidget(QLabel("設為 0 時只配對同一毫秒，先後依封包順序判定。\n"
+                             "依時間推測的攻方列在「待確認」，滑鼠移到攻方欄可查看候選 ID。"))
+        self.ground_match_direction_combo.currentIndexChanged.connect(self._on_ground_pairing_changed)
+
+        vbox.addSpacing(8)
         vbox.addWidget(QLabel("VANISH 狀態顯示（需同時勾選「傷害歷程顯示狀態」）"))
 
         # 依使用需求提供四種 VANISH 顯示選項；全部預設關閉。
@@ -5648,6 +5659,65 @@ class MainUI(QWidget):
     def show_options_dialog(self):
         """開啟集中設定視窗；各勾選狀態會持續保留。"""
         self.options_dialog.exec()
+
+    def _build_ground_timeline(self):
+        return GroundSkillTimeline(
+            self._ground_snapshot, self.actor_map_events,
+            match_window_ms=self.ground_match_ms_input.value(),
+            shared_window_ms=self.shared_ground_match_ms_input.value(),
+            match_direction=self.ground_match_direction_combo.currentData(),
+        )
+
+    def _on_ground_pairing_changed(self, *_args):
+        """重新配對目前重播的地板效果與傷害來源。"""
+        snapshot = getattr(self, "_ground_snapshot", None)
+        if snapshot is None or not hasattr(self, "minimap_widget"):
+            return
+        self.minimap_widget.ground_timeline = self._build_ground_timeline()
+        self.minimap_widget._reset_ground_tags()
+        self.minimap_widget.update()
+        if self._damage_source_index is not None:
+            self._resolve_damage_sources()
+            self._sync_minimap_compute_sources()
+            self.apply_did_filter()
+
+    def _resolve_damage_sources(self):
+        if self._damage_source_index is None:
+            return
+        direction = self.ground_match_direction_combo.currentData()
+        window_ms = self.ground_match_ms_input.value()
+        ground_history = defaultdict(list)
+        for packet in getattr(self._ground_snapshot, "packets", ()):
+            if packet.header == 0x0117 and len(packet.data) >= 8:
+                skill = int.from_bytes(packet.data[2:4], "little")
+                owner = int.from_bytes(packet.data[4:8], "little")
+                if skill and owner:
+                    ground_history[skill].append({
+                        "sid": owner, "time": packet.time_ms / 1000.0,
+                        "index": packet.index,
+                    })
+        for row in self.parsed_data:
+            source = row.get("raw_source", row.get("source_aid", row.get("sid", 0)))
+            if int(source or 0) < 100000:
+                ground_source = resolve_ground_skill_source(
+                    ground_history, row.get("skill_id", 0), int(source or 0),
+                    timestamp_to_ms(row["timestamp"]) / 1000.0,
+                    index=row.get("hit_index"), window_ms=window_ms,
+                    direction=direction,
+                )
+                if ground_source != source:
+                    row.update(
+                        source=ground_source, sid=ground_source,
+                        source_status="confirmed", source_method="ground_cast",
+                        source_candidates=[],
+                    )
+                    continue
+            attribution = self._damage_source_index.resolve(
+                source, row.get("skill_id", 0), timestamp_to_ms(row["timestamp"]),
+                index=row.get("hit_index"), window_ms=window_ms, direction=direction,
+            )
+            row.update(attribution)
+            row["sid"] = attribution["source"]
 
     def _vanish_checkbox_for_mode(self, mode):
         return {
@@ -5760,41 +5830,24 @@ class MainUI(QWidget):
         self.packet_decode_fields_model.set_record(rec)
 
     def merge_new_packets_with_true_sid(self, new_packets):
-        for pkt in new_packets:
-            if pkt["type"] == "GROUND":
-                pkt["decoded"] = decode_groundskill(pkt["hex"])
-                pkt["decoded"]["skill_id"] = le_int(pkt["hex"][2:4])
-
-            elif pkt["type"] == "SKILL2":
-                pkt["decoded"] = decode_skill2(pkt["hex"])
-
-            elif pkt["type"] == "ACT3":
-                pkt["decoded"] = decode_act3(pkt["hex"])
-
-        for pkt in new_packets:
-            if pkt.get("decoded") is None:
+        new_packets = decode_damage_packets(new_packets)
+        direction = self.ground_match_direction_combo.currentData()
+        window_ms = self.ground_match_ms_input.value()
+        for order, pkt in enumerate(new_packets):
+            dec = pkt.get("decoded")
+            if not dec:
                 continue
-
             t = time_to_float(pkt["timestamp"])
-
             if pkt["type"] == "GROUND":
-                skill = pkt["decoded"]["skill_id"]
-                sid = pkt["decoded"]["sid"]
-
-                self.ground_history[skill].append({
-                    "sid": sid,
-                    "time": t
+                self.ground_history[dec["skill_id"]].append({
+                    "sid": dec.get("sid", 0), "time": t, "index": order,
                 })
-
-                if len(self.ground_history[skill]) > 50:
-                    self.ground_history[skill].pop(0)
-
             elif pkt["type"] == "SKILL2":
-                decoded = pkt["decoded"]
-                decoded["sid"] = resolve_ground_skill_source(self.ground_history, decoded["skill_id"], decoded["sid"], t)
-
+                dec["sid"] = resolve_ground_skill_source(
+                    self.ground_history, dec["skill_id"], dec.get("sid", 0), t,
+                    index=order, window_ms=window_ms, direction=direction,
+                )
         return new_packets
-
 
     def calc_txt_signature(self, path, sample_size=65536):
         """
@@ -5849,6 +5902,7 @@ class MainUI(QWidget):
             self._range_source = []
             self._packet_end_sec = 0
             from collections import defaultdict
+            self._damage_source_index = None
             self.ground_history = defaultdict(list)
             self.raw_data = []
             self.target_statuses = {}
@@ -5864,6 +5918,7 @@ class MainUI(QWidget):
             self.did_name_source = {}
             self.self_sid = 0
             self.actor_map_events = []
+            self._ground_snapshot = None
             self.minimap_widget.ground_timeline = GroundSkillTimeline()
             self._minimap_loaded_map_name = ""
             self._minimap_active_map_name = ""
@@ -6855,7 +6910,6 @@ class MainUI(QWidget):
         mode = delta.mode
         if mode == "full":
             self._reset_timeline_selection()
-        source_index = ReplaySourceIndex(delta.snapshot) if delta.snapshot is not None else None
         # raw 階段完成；沿用 start_worker() 的總計時，不重新歸零。
         if not hasattr(self, "_parse_stage_meta"):
             self._parse_progress_reset(mode=mode, packet_count=len(delta.packets))
@@ -7280,7 +7334,8 @@ class MainUI(QWidget):
                 dec["guild_name"] = guild_name
 
         self.actor_map_events = deduped_minimap_events
-        self.minimap_widget.ground_timeline = GroundSkillTimeline(delta.snapshot, self.actor_map_events)
+        self._ground_snapshot = delta.snapshot
+        self.minimap_widget.ground_timeline = self._build_ground_timeline()
         packets = delta.snapshot.packets if delta.snapshot is not None else ()
         self._update_monster_info(packets)
         self.monster_hp_hits = monster_hp_by_hit(packets)
@@ -7601,15 +7656,16 @@ class MainUI(QWidget):
                 self.sid_attack_count[sid] += hits
 
         # -------------------------------------------------------
-        # ❺ 修正假 SID（不建議多執行緒，要保持順序）
+        # ❺ 保留封包的原始來源，合併新舊傷害後統一判斷攻方。
         # -------------------------------------------------------
         merge_t0 = time.perf_counter()
         self._parse_progress_set("merge_with_true_sid", state="running", active="merge_with_true_sid")
         QApplication.processEvents()
-        if mode == "full":
-            all_packets = merge_with_true_sid(all_packets)
-        else:
-            all_packets = self.merge_new_packets_with_true_sid(all_packets)
+        all_packets = decode_damage_packets(all_packets)
+        all_packets = merge_with_true_sid(
+            all_packets, self.ground_match_ms_input.value(),
+            self.ground_match_direction_combo.currentData(),
+        )
         merge_elapsed = time.perf_counter() - merge_t0
         self._parse_progress_set("merge_with_true_sid", state="done", elapsed=merge_elapsed, active="整理傷害資料")
 
@@ -7735,15 +7791,8 @@ class MainUI(QWidget):
             self.drop_data.sort(key=lambda x: x.get("timestamp", ""))
 
 
-        if source_index is not None:
-            # Revisit earlier damage when a live replay supplies new ownership evidence.
-            for row in self.raw_data:
-                if not row.get("is_damage_event"):
-                    continue
-                source = row.get("raw_source", row.get("source_aid", row.get("sid", 0)))
-                attribution = source_index.resolve(source, row.get("skill_id", 0), timestamp_to_ms(row["timestamp"]))
-                row.update(attribution)
-                row["sid"] = attribution["source"]
+        self._damage_source_index = ReplaySourceIndex(delta.snapshot) if delta.snapshot is not None else None
+        self._resolve_damage_sources()
 
         self.current_filtered_raw = self.raw_data.copy()
         self.current_drop_data = self.drop_data.copy()

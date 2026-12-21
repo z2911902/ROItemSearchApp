@@ -1,6 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
 # 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
-Version = "v0.10.18-261213"
+Version = "v0.11.0-261222"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -124,6 +124,9 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStyle,
+    QStyleOptionButton,
+    QStylePainter,
     QTabBar,
     QTabWidget,
     QTableWidget,
@@ -7581,6 +7584,51 @@ class CalculationStatusLabel(QLabel):
         super().hideEvent(event)
 
 
+class TriggerCheckBox(QCheckBox):
+    """Keep the full text available for accessibility while drawing one line."""
+
+    missingClicked = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setToolTipDuration(30000)
+        self.missing_set = False
+        self.unequipped = False
+        self.missing_message = ""
+
+    def event(self, event):
+        # Disabled checkboxes skip mousePressEvent, but still receive the raw event.
+        if (event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton
+                and self.missing_message):
+            self.missingClicked.emit(self.missing_message)
+            option = QStyleOptionButton()
+            self.initStyleOption(option)
+            indicator = self.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, self)
+            if not self.isChecked() or not indicator.contains(event.position().toPoint()):
+                event.accept()
+                return True
+        return super().event(event)
+
+    def update_trigger_status(self):
+        self.reason = "已卸除" if self.unequipped else "未達成套裝" if self.missing_set else ""
+        font = self.font()
+        font.setStrikeOut(self.isChecked() and bool(self.reason))
+        self.setFont(font)
+        self.update()
+
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        rect = self.style().subElementRect(QStyle.SE_CheckBoxContents, option, self)
+        suffix = f"（{self.reason}）" if self.reason and self.isChecked() else ""
+        available = rect.width() - 4 - self.fontMetrics().horizontalAdvance(suffix)
+        option.text = self.fontMetrics().elidedText(option.text, Qt.ElideRight, max(0, available)) + suffix
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.CE_CheckBox, option)
+        painter.end()
+
+
 class ItemSearchApp(QWidget):
 
     def _parse_buff_ids(self, raw_buff) -> set[str]:
@@ -13046,10 +13094,21 @@ class ItemSearchApp(QWidget):
         return final_output
 
     def _build_trigger_tab(self):
-        from attack_triggers import FILENAME, read_triggers
+        from ro_core import ATTACK_TRIGGER_FILENAME as FILENAME, read_attack_triggers as read_triggers
 
         self.trigger_page = QWidget()
         layout = QVBoxLayout(self.trigger_page)
+        self.trigger_notice = QLabel(self)
+        self.trigger_notice.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.trigger_notice.setTextFormat(Qt.PlainText)
+        self.trigger_notice.setMargin(9)
+        self.trigger_notice.setStyleSheet(
+            "QLabel { background: palette(window); color: palette(window-text); "
+            "border: 1px solid palette(highlight); border-radius: 6px; }")
+        self.trigger_notice.hide()
+        self.trigger_notice_timer = QTimer(self.trigger_notice)
+        self.trigger_notice_timer.setSingleShot(True)
+        self.trigger_notice_timer.timeout.connect(self.trigger_notice.hide)
         self.trigger_search = QLineEdit()
         self.trigger_search.setPlaceholderText("搜尋物品、部位、條件或能力")
         self.trigger_search.textChanged.connect(self._filter_trigger_list)
@@ -13079,16 +13138,85 @@ class ItemSearchApp(QWidget):
 
     def _filter_trigger_list(self, *_):
         keyword = self.trigger_search.text().strip().casefold()
-        for box, row, text, calls in self.trigger_checks.values():
-            row.setVisible(keyword in text)
+        for box, text, calls in self.trigger_checks.values():
+            box.setVisible(keyword in text)
+
+    def _collect_project_triggers(self):
+        items = getattr(self, "parsed_items", {})
+        ids = {items[i]["name"]: i for i in getattr(self, "_trigger_rows", {}) if i in items}
+        return [
+            {"part": part, "position": pos, "item_id": ids[name], "source": source}
+            for (part, pos, name, source, _), (box, _, _) in getattr(self, "trigger_checks", {}).items()
+            if box.isChecked() and name in ids
+        ]
+
+    def _restore_project_triggers(self, saved):
+        """Discard the previous tab's rows even when both loadouts are identical."""
+        from ro_core import item_attack_triggers
+
+        self.trigger_notice_timer.stop()
+        self.trigger_notice.hide()
+        self.trigger_search.clear()
+        self._trigger_loadout = None
+        self._active_attack_triggers.clear()
+        self.trigger_checks.clear()
+        while self.trigger_list.count():
+            box = self.trigger_list.takeAt(0).widget()
+            box.hide()
+            box.deleteLater()
+        if not self._trigger_rows or not hasattr(self, "parsed_items"):
+            self._update_trigger_count()
+            return
+
+        # Recreate only known selections. Lua and requirements always come from the local file.
+        for entry in saved if isinstance(saved, list) else ():
+            if not isinstance(entry, dict):
+                continue
+            part, pos, item_id = entry.get("part"), entry.get("position"), entry.get("item_id")
+            if not isinstance(part, str) or part not in self.refine_inputs_ui:
+                continue
+            if type(pos) is not int or not 0 <= pos <= len(self.refine_inputs_ui[part].get("cards", [])):
+                continue
+            if type(item_id) is not int or item_id not in self.parsed_items:
+                continue
+            name = self.parsed_items[item_id]["name"]
+            for source, groups, calls in item_attack_triggers(self._trigger_rows, self.parsed_items, item_id):
+                key = (part, pos, name, source, groups)
+                if source != entry.get("source") or key in self.trigger_checks:
+                    continue
+                box = TriggerCheckBox()
+                box.missingClicked.connect(self._show_missing_trigger_items)
+                location = f"{part} 卡槽 {pos}" if pos else part
+                text = f"【{location}】{name}　" + " ".join(source.splitlines())
+                box.setText(text.replace("&", "&&"))
+                box.setChecked(True)
+                box.toggled.connect(self._trigger_selection_changed)
+                self.trigger_list.addWidget(box)
+                self.trigger_checks[key] = (box, text.casefold(), calls)
+        # Reconcile immediately, before a fast tab switch can snapshot stale selections.
+        self.build_core_equipment_effect_request()
 
     def _trigger_selection_changed(self, *_):
+        box = self.sender()
+        if isinstance(box, TriggerCheckBox) and not box.isChecked() and box.reason:
+            if box.unequipped:
+                key = next(k for k, row in self.trigger_checks.items() if row[0] is box)
+                self.trigger_checks.pop(key)
+                self.trigger_list.removeWidget(box)
+                box.hide()
+                box.deleteLater()
+            else:
+                box.update_trigger_status()
+                box.setEnabled(False)
+        self._sync_trigger_selection()
+        self.trigger_total_effect_update()
+
+    def _sync_trigger_selection(self):
         self._active_attack_triggers = {
-            key: calls for key, (box, row, text, calls) in self.trigger_checks.items()
-            if box.isEnabled() and box.isChecked()
+            key: calls for key, (box, text, calls) in self.trigger_checks.items()
+            if box.isEnabled() and box.isChecked() and not box.reason
         }
         self._update_trigger_count()
-        self.trigger_total_effect_update()
 
     def _update_trigger_count(self):
         tabs, index = self._workspace_tabs_for_page(self.trigger_page)
@@ -13096,55 +13224,135 @@ class ItemSearchApp(QWidget):
             tabs.setTabText(index, f"觸發能力 ({len(self._active_attack_triggers)})")
             tabs.tabBar().schedule_fit()
 
+    def _show_trigger_notice(self, removed, added, lost_sets, restored_sets):
+        tabs, index = self._workspace_tabs_for_page(self.trigger_page)
+        if tabs is None or not tabs.isVisible():
+            return
+        notice = self.trigger_notice
+        width = max(1, min(tabs.width(), self.width()) - 40)
+        lines = []
+        for action, keys, suffix in (("移除", removed, "（已卸除）"),
+                                     ("停用", lost_sets, "（未達成套裝）"),
+                                     ("新增", added, ""), ("恢復", restored_sets, "")):
+            for part, position, name, source, _ in keys:
+                location = f"{part} 卡槽 {position}" if position else part
+                text = f"{action}　【{location}】{name}　" + " ".join(source.splitlines())
+                available = width - notice.fontMetrics().horizontalAdvance(suffix)
+                line = notice.fontMetrics().elidedText(text, Qt.ElideRight, max(0, available))
+                lines.append(line + suffix)
+        self._display_trigger_notice(tabs, "\n".join(lines))
+
+    def _show_missing_trigger_items(self, message):
+        tabs, _ = self._workspace_tabs_for_page(self.trigger_page)
+        if tabs is not None and tabs.isVisible():
+            self._display_trigger_notice(tabs, message, wrap=True)
+
+    def _display_trigger_notice(self, tabs, message, wrap=False):
+        notice = self.trigger_notice
+        notice.setWordWrap(wrap)
+        notice.setMaximumWidth(max(1, min(tabs.width(), self.width()) - 16))
+        notice.setText(message)
+        notice.adjustSize()
+        anchor = tabs.mapTo(self, tabs.rect().bottomLeft() + QPoint(tabs.width() // 2, -10))
+        x = max(0, min(anchor.x() - notice.width() // 2, self.width() - notice.width()))
+        y = max(0, anchor.y() - notice.height())
+        notice.move(x, y)
+        notice.show()
+        notice.raise_()
+        self.trigger_notice_timer.start(4000)
+
     def _refresh_trigger_list(self, slots, refine_inputs):
-        from attack_triggers import equipped_triggers, missing_items
+        from html import escape
+        from ro_core import equipped_attack_triggers as equipped_triggers, missing_trigger_items as missing_items
 
         signature = [(s.part_name, s.equip_name, tuple(s.cards), s.grade,
                       refine_inputs.get(s.slot_id)) for s in slots]
         if signature == self._trigger_loadout or not self._trigger_rows:
             return
+        initial = self._trigger_loadout is None
         self._trigger_loadout = signature
-        self._active_attack_triggers.clear()
-        self.trigger_checks.clear()
-        while self.trigger_list.count():
-            widget = self.trigger_list.takeAt(0).widget()
-            widget.hide()
-            widget.deleteLater()
+        previous = self.trigger_checks
+        self.trigger_checks = {}
+        current = dict(equipped_triggers(self._trigger_rows, self.parsed_items, slots))
+        # Match exact slots first so identical cards keep independent check states.
+        moved = {}
+        for old_key in previous:
+            if old_key not in current:
+                moved.setdefault(old_key[2:], []).append(old_key)
+        added = []
+        lost_sets = []
+        restored_sets = []
         parts = {s.part_name: s for s in slots}
-        for key, calls in equipped_triggers(self._trigger_rows, self.parsed_items, slots):
+        for index, (key, calls) in enumerate(current.items()):
             part, position, name, source, groups = key
             slot = parts[part]
             location = f"{part} 卡槽 {position}" if position else part
             effects = parse_lua_effects_with_variables(
                 calls, refine_inputs, {}, slot.grade, unit_map, size_map, effect_map,
                 current_location_slot=slot.slot_id) if calls else []
-            row = QWidget()
-            group = QVBoxLayout(row)
-            group.setContentsMargins(0, 3, 0, 7)
-            group.setSpacing(4)
-            box = QCheckBox(f"【{location}】{name}")
+            prior = previous.pop(key, None)
+            if prior is None and moved.get(key[2:]):
+                prior = previous.pop(moved[key[2:]].pop(0))
+            if prior is None:
+                box = TriggerCheckBox()
+                box.missingClicked.connect(self._show_missing_trigger_items)
+                box.toggled.connect(self._trigger_selection_changed)
+            else:
+                box = prior[0]
+            title = f"【{location}】{name}"
+            box.setText((title + "　" + " ".join(source.splitlines())).replace("&", "&&"))
             missing = missing_items(groups, slots)
-            box.setEnabled(not missing and any(not line.startswith(("❌", "✅")) for line in effects))
-            box.toggled.connect(self._trigger_selection_changed)
-            group.addWidget(box)
+            box.missing_message = f"【{name}】尚缺搭配　{'、'.join(missing)}" if missing else ""
+            if prior is None or box.unequipped:
+                added.append(key)
+            elif missing and not box.missing_set:
+                lost_sets.append(key)
+            elif not missing and box.missing_set:
+                restored_sets.append(key)
+            box.unequipped = False
+            box.missing_set = bool(missing)
+            box.update_trigger_status()
+            usable = not missing and any(not line.startswith(("❌", "✅")) for line in effects)
+            box.setEnabled(usable or (box.missing_set and box.isChecked()))
+            detail = [f"<b>{escape(title)}</b>"]
             if groups:
                 requirement = " 或 ".join("、".join(group) for group in groups)
-                reason = QLabel("尚缺搭配　" + "、".join(missing) if missing else "搭配已齊　" + requirement)
-                reason.setWordWrap(True)
-                group.addWidget(reason)
+                detail.append(escape("尚缺搭配　" + "、".join(missing) if missing else "搭配已齊　" + requirement))
+            if not usable:
+                detail.append("目前未套用")
             summary = "、".join(effects) if effects else "無可套用數值"
-            label = QLabel(source + ("\n套用時　" + summary if len(effects) <= 5 else "\n詳細數值請看提示"))
-            label.setTextFormat(Qt.PlainText)
-            label.setWordWrap(True)
-            label.setToolTip("\n".join(effects))
-            group.addWidget(label)
-            self.trigger_list.addWidget(row)
-            self.trigger_checks[key] = (box, row, (box.text() + source + summary + str(groups)).casefold(), calls)
+            detail.extend(["<b>觸發內容</b>", escape(source).replace("\n", "<br>"), "<b>能力效果</b>"])
+            detail.extend(escape(line) for line in effects or [summary])
+            box.setToolTip("<qt>" + "<br>".join(detail) + "</qt>")
+            if self.trigger_list.indexOf(box) != index:
+                self.trigger_list.insertWidget(index, box)
+            self.trigger_checks[key] = (box, (title + source + summary + str(groups)).casefold(), calls)
+        removed = []
+        for key, row in previous.items():
+            box = row[0]
+            if not box.unequipped:
+                removed.append(key)
+            if box.isChecked():
+                missing = [key[2], *missing_items(key[4], slots)]
+                box.missing_message = "缺少物品　" + "、".join(missing)
+                if not box.unequipped:
+                    box.unequipped = True
+                    box.update_trigger_status()
+                    box.setEnabled(True)
+                    box.setToolTip("<qt>已卸除，未計入效果。取消勾選即可移除此列。<br>" +
+                                   escape(key[2]) + "<br>" + escape(key[3]) + "</qt>")
+                self.trigger_checks[key] = row
+                continue
+            self.trigger_list.removeWidget(box)
+            box.hide()
+            box.deleteLater()
+        if not initial and (removed or added or lost_sets or restored_sets):
+            self._show_trigger_notice(removed, added, lost_sets, restored_sets)
         self.trigger_hint.setText(
-            "勾選模擬已發動的效果，請確認套裝、階級與精煉條件。換裝後會清除勾選。"
+            "滑鼠移至選項可查看完整內容。缺裝時點選文字可查看缺少的物品。劃線或灰色項目不計入效果。"
             if self.trigger_checks else "裝備具有攻擊觸發效果的物品、卡片或附魔後，會在這裡列出能力。")
         self._filter_trigger_list()
-        self._update_trigger_count()
+        self._sync_trigger_selection()
 
     def build_core_equipment_effect_request(self, get_values=None, refine_inputs=None):
         """Snapshot Qt controls into a Qt-free request object.
@@ -13190,8 +13398,8 @@ class ItemSearchApp(QWidget):
         if hasattr(self, "trigger_page") and hasattr(self, "parsed_items"):
             self._refresh_trigger_list(slots, refine_inputs)
             if self._active_attack_triggers:
-                from attack_triggers import apply_selected
-                apply_selected(slots, self._active_attack_triggers)
+                from ro_core import apply_attack_trigger_selection
+                apply_attack_trigger_selection(slots, self._active_attack_triggers)
 
         enabled_skill_names = [
             name
@@ -13945,6 +14153,9 @@ class ItemSearchApp(QWidget):
         # 🔹 恢復 signal
         for widget in self.findChildren(QWidget):
             widget.blockSignals(False)
+
+        if hasattr(self, "trigger_page"):
+            self._restore_project_triggers(build.combat_state.get("attack_trigger_selections", []))
 
         # 批次載入時 textChanged 被暫停，這裡補做各洞位附魔按鈕刷新。
         for part_name, info in self.refine_inputs_ui.items():
@@ -18029,7 +18240,11 @@ class ItemSearchApp(QWidget):
 
         build = CoreCharacterBuild.from_dict(data)
         self.last_character_build = build
-        build = build.with_combat_state(self.collect_character_calculation_runtime())
+        combat_state = self.collect_character_calculation_runtime()
+        selections = self._collect_project_triggers()
+        if selections:
+            combat_state["attack_trigger_selections"] = selections
+        build = build.with_combat_state(combat_state)
         self.last_character_build = build
         return build
 

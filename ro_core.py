@@ -39,6 +39,7 @@ RO_CORE_VERSION = "v0.22.14"
 
 from dataclasses import dataclass, field, replace
 import ast
+import json
 from collections import defaultdict
 from functools import lru_cache
 import math
@@ -55,6 +56,85 @@ _ACCESSORY_PARTS = frozenset(_SLOT_RULES["accessory_parts"])
 _SPECIAL_PARTS = frozenset(_SLOT_RULES["special_parts"])
 _PART_ALIASES = _SLOT_RULES["part_aliases"]
 _WEAPON_SERIES = frozenset(_SLOT_RULES["weapon_series"])
+
+# Shared attack-trigger data layer.
+ATTACK_TRIGGER_FILENAME = "USER_AttackTriggers.lua"
+class TriggerRows(dict):
+    def __init__(self):
+        super().__init__(); self.requirements = {}
+def parse_trigger_groups(value):
+    if value == "": return ()
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9]\d*(?:[+|][1-9]\d*)*", value):
+        raise ValueError("請輸入物品 ID，使用 + 表示同時裝備，| 表示任一組。")
+    return tuple(tuple(map(int, group.split("+"))) for group in value.split("|"))
+def described_trigger_groups(source):
+    match = re.match(r"""(?:當?搭配|與|和)(.+?)(?:一起裝備|同時裝備|時,|後|下(?=,|物理|魔法)|[,、]且)""", source)
+    if not match: return ()
+    aliases = {"修咖巴殷的黑尾巴": "修咖巴殷的黑貓尾巴", "伽利略南瓜魂": "伽利略南瓜魂卡片"}
+    result = []
+    for alternative in match[1].split("或"):
+        names = [part.strip("「」『』'\" ") for part in alternative.split("、")]
+        if names[-1].endswith("卡片"): names = [name.removesuffix("卡片") + "卡片" for name in names]
+        result.append(tuple(aliases.get(name, name) for name in names))
+    return tuple(result)
+def missing_trigger_items(groups, slots):
+    equipped = {name for slot in slots for name in [slot.equip_name, *slot.cards] if name}
+    equipped.update(re.sub(r"(?: \[\d+\])?(?: \(ID:\d+\))?$", "", name) for name in list(equipped))
+    missing = [[name for name in group if name not in equipped] for group in groups]
+    if not missing or not all(missing): return []
+    return [" 或 ".join("、".join(group) for group in missing)] if len(missing) > 1 else missing[0]
+def read_attack_triggers(text):
+    result = TriggerRows(); rows = calls = None
+    for line in text.splitlines():
+        line = line.strip()
+        if match := re.match(r"\[(\d+)\] = \{ Name =", line):
+            item_id = int(match[1]); rows = result[item_id] = []
+        elif line.startswith("Requires = ") and rows is not None:
+            result.requirements[item_id, len(rows)] = parse_trigger_groups(json.loads(line[11:-1]))
+        elif line.startswith("Source = ") and rows is not None:
+            source = json.loads(line[9:-1]); calls = []
+        elif calls is not None and re.fullmatch(r"(?:Race|Class)?(?:Add|Sub)\w+\(\d+(?:, \d+)*(?: \* GetRefineLevel\(GetLocation\(\)\))?\)", line): calls.append(line)
+        elif calls is not None and line in ("PerfectDamage(1)", "SetIgnoreDEFClass(0)"): calls.append(line)
+        elif calls is not None and re.fullmatch(r"if GetRefineLevel\(GetLocation\(\)\) >= \d+ then|end", line): calls.append(line)
+        elif line == "end }," and calls is not None: rows.append((source, "\n".join(calls))); calls = None
+    if not result or calls is not None or not all(result.values()): raise ValueError("攻擊觸發資料格式不完整")
+    return result
+def register_attack_trigger_cards(text, items, equipment):
+    for match in re.finditer(r'^  \[(\d+)\] = \{ Name = .*?, Kind = "(?:card|enchant)",$', text, re.M):
+        if int(match[1]) in items: equipment.setdefault(int(match[1]), '{ Type = "card", Combiitem = {} }')
+def item_attack_triggers(rows, items, item_id):
+    """Resolve trigger conditions from local data for an equipped or saved item."""
+    for index, (source, calls) in enumerate(rows.get(item_id, ())):
+        required = getattr(rows, "requirements", {}).get((item_id, index))
+        groups = described_trigger_groups(source) if required is None else tuple(
+            tuple(items.get(i, {}).get("name", f"ID:{i}") for i in group) for group in required)
+        yield source, groups, calls
+
+
+def equipped_attack_triggers(rows, items, slots):
+    by_name = {items[key]["name"]: key for key in rows if key in items}
+    for slot in slots:
+        for position, name in enumerate([slot.equip_name, *slot.cards]):
+            key = by_name.get(name)
+            for source, groups, calls in item_attack_triggers(rows, items, key):
+                yield (slot.part_name, position, name, source, groups), calls
+def apply_attack_trigger_selection(slots, selected):
+    for slot in slots:
+        slot.attack_triggers.clear(); names = [slot.equip_name, *slot.cards]
+        for (part, pos, name, source, *conditions), calls in selected.items():
+            if part == slot.part_name and pos < len(names) and names[pos] == name and not missing_trigger_items(conditions[0] if conditions else described_trigger_groups(source), slots):
+                slot.attack_triggers.append((name, calls))
+
+# Compatibility names for callers that used the former standalone module.
+FILENAME = ATTACK_TRIGGER_FILENAME
+parse_groups = parse_trigger_groups
+described_groups = described_trigger_groups
+missing_items = missing_trigger_items
+missing_cards = lambda source, slots: missing_trigger_items(described_trigger_groups(source), slots)
+read_triggers = read_attack_triggers
+register_trigger_cards = register_attack_trigger_cards
+equipped_triggers = equipped_attack_triggers
+apply_selected = apply_attack_trigger_selection
 
 
 def _iteminfo_parts(value, *, headgear=False):
@@ -4700,6 +4780,16 @@ __all__ = [
     "CoreRuntimeBundle",
     "build_production_core_runtime",
     "fork_core_dependencies",
+    "ATTACK_TRIGGER_FILENAME",
+    "TriggerRows",
+    "parse_trigger_groups",
+    "described_trigger_groups",
+    "missing_trigger_items",
+    "read_attack_triggers",
+    "register_attack_trigger_cards",
+    "equipped_attack_triggers",
+    "item_attack_triggers",
+    "apply_attack_trigger_selection",
 ]
 
 # -----------------------------------------------------------------------------

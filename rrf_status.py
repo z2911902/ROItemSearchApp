@@ -108,21 +108,29 @@ def ground_effect_description(effect, skill_names):
     return name
 
 
-def _match_ground_cast(entries, ms, index, x, y):
-    """Prefer an earlier cast, including packets within the same millisecond."""
-    start = bisect_left(entries, (ms - 20,))
-    stop = bisect_left(entries, (ms + 21,))
-    nearby = entries[start:stop]
-    before = [c for c in reversed(nearby) if c[1] < index]
-    after = [c for c in nearby if c[1] > index]
-    for group in (before, after):
+def _ground_cast_groups(entries, ms, index, window_ms, direction):
+    """Direction describes the ground unit relative to the cast. Break ties by packet order."""
+    split = bisect_left(entries, (ms, index))
+    groups = []
+    if direction != "before":
+        start = bisect_left(entries, (ms - window_ms,))
+        groups.append(entries[start:split][::-1])
+    if direction != "after":
+        stop = bisect_left(entries, (ms + window_ms + 1,))
+        groups.append(entries[split:stop])
+    return groups
+
+
+def _match_ground_cast(entries, ms, index, x, y, window_ms=20, direction="both"):
+    groups = _ground_cast_groups(entries, ms, index, window_ms, direction)
+    for group in groups:
         exact = [c for c in group if c[3:] == (x, y)]
         if exact:
             if abs(exact[0][1] - index) == 1 or len({c[2] for c in exact}) == 1:
                 return exact[0], True
             return None, False
     # Some casts report the caster's position. Never learn a mapping from time alone.
-    for group in (before, after):
+    for group in groups:
         if group:
             return (group[0], False) if len(group) == 1 else (None, False)
     return None, False
@@ -131,13 +139,17 @@ def _match_ground_cast(entries, ms, index, x, y):
 class GroundSkillTimeline:
     """Replay the visible ground units by ID, independently of damage filtering."""
 
-    def __init__(self, snapshot=None, map_events=()):
+    def __init__(self, snapshot=None, map_events=(), match_window_ms=20, match_direction="both",
+                 shared_window_ms=100):
         self.events = []
         self.active = {}
         self.cursor = 0
         self.cells = {}
         self.learned_skills = {}
         self._cast_evidence = defaultdict(lambda: defaultdict(set))
+        self.match_window_ms = max(0, int(match_window_ms or 0))
+        self.shared_window_ms = max(0, int(shared_window_ms or 0))
+        self.match_direction = match_direction if match_direction in ("before", "after", "both") else "both"
         if snapshot is None:
             self.times = []
             return
@@ -164,7 +176,7 @@ class GroundSkillTimeline:
                     key = segment, bisect_right(changes, ms), owner
                     casts[key].append((ms, index, skill, x, y))
                     if -skill in _SHARED_STYLES:
-                        casts[(*key, skill)].append((ms, x, y))
+                        casts[(*key, skill)].append((ms, index, x, y))
         for entries in casts.values():
             entries.sort()
         segment = 0
@@ -210,16 +222,19 @@ class GroundSkillTimeline:
                 matches = []
                 for skill, offset in layouts:
                     candidates = casts.get((*segment, owner, skill), ())
-                    start = bisect_left(candidates, (ms - 100,))
-                    stop = bisect_left(candidates, (ms + 101,))
+                    groups = _ground_cast_groups(candidates, ms, index, self.shared_window_ms,
+                                                 self.match_direction)
                     if any(max(abs(cx - x), abs(cy - y)) <= offset
-                           for _, cx, cy in candidates[start:stop]):
+                           for group in groups for _, _, cx, cy in group):
                         matches.append(skill)
                 if len(matches) == 1:
                     effect = -matches[0]
             elif (visible and casts and effect and effect not in (134, 298)
                   and uid and max(x, y) <= 1023 and radius <= 15):
-                cast, exact = _match_ground_cast(casts.get((*segment, owner), ()), ms, index, x, y)
+                cast, exact = _match_ground_cast(
+                    casts.get((*segment, owner), ()), ms, index, x, y,
+                    self.match_window_ms, self.match_direction
+                )
                 if cast:
                     skill = cast[2]
                     known = GROUND_EFFECTS.get(effect, (None,))[0]
