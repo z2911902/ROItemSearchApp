@@ -2541,11 +2541,23 @@ UserAttackTriggers = {
       Source = "搭配「瘋狂兔寶寶或被詛咒的瘋狂兔寶寶」時,物理或魔法攻擊時,以1%的機率變身為匹阿漫特7秒 變身期間依照披肩、盾牌精煉值總和每精煉+2,ATK、MATK+20。",
       Requires = "28902|28901",
       OnTrigger = function()
+        shield = GetRefineLevel(3)
+        shawl = GetRefineLevel(5)
+        steps = math.floor((shield + shawl) / 2)
+        AddExtParam(0, 41, steps * 20)
+        AddExtParam(0, 200, steps * 20)
       end },
     { Attack = "物理或魔法攻擊時", Transform = "匹阿漫特", ChancePct = 2, Seconds = 7,
       Source = "搭配「瘋狂兔寶寶-LT」時,物理或魔法攻擊時,以2%的機率變身為匹阿漫特7秒 變身期間依照披肩、盾牌精煉值總和每精煉+3,ATK、MATK+30,對首領階級對象的物理和魔法傷害+2%,",
       Requires = "460020",
       OnTrigger = function()
+        shield = GetRefineLevel(3)
+        shawl = GetRefineLevel(5)
+        steps = math.floor((shield + shawl) / 3)
+        AddExtParam(0, 41, steps * 30)
+        AddExtParam(0, 200, steps * 30)
+        ClassAddDamage(1, 1, steps * 2)
+        AddMdamage_Class(1, steps * 2)
       end },
   },
   [480599] = { Name = "瘋狂兔寶寶後背包-LT [1]", Kind = "equipment",
@@ -2553,11 +2565,25 @@ UserAttackTriggers = {
       Source = "搭配「瘋狂兔寶寶」或「被詛咒的瘋狂兔寶寶」時,魔法/物理攻擊時,以1%的機率變身為匹阿漫特7秒 變身期間依照披肩、盾牌精煉值總和每精煉+2,ATK、MATK+15,對首領階級對象的魔法/物理傷害+1%。",
       Requires = "28902|28901",
       OnTrigger = function()
+        shield = GetRefineLevel(3)
+        shawl = GetRefineLevel(5)
+        steps = math.floor((shield + shawl) / 2)
+        AddExtParam(0, 41, steps * 15)
+        AddExtParam(0, 200, steps * 15)
+        ClassAddDamage(1, 1, steps * 1)
+        AddMdamage_Class(1, steps * 1)
       end },
     { Attack = "魔法/物理攻擊時", Transform = "匹阿漫特", ChancePct = 2, Seconds = 10,
       Source = "搭配「瘋狂兔寶寶-LT」時,魔法/物理攻擊時,以2%的機率變身為匹阿漫特10秒 變身期間依照披肩、盾牌精煉值總和每精煉+3,ATK、MATK+30,對首領階級對象的魔法/物理傷害+2%,",
       Requires = "460020",
       OnTrigger = function()
+        shield = GetRefineLevel(3)
+        shawl = GetRefineLevel(5)
+        steps = math.floor((shield + shawl) / 3)
+        AddExtParam(0, 41, steps * 30)
+        AddExtParam(0, 200, steps * 30)
+        ClassAddDamage(1, 1, steps * 2)
+        AddMdamage_Class(1, steps * 2)
       end },
   },
   [480650] = { Name = "夜勝魔復仇斗篷-LT [1]", Kind = "equipment",

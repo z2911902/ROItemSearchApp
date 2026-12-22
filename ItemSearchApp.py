@@ -13312,7 +13312,7 @@ class ItemSearchApp(QWidget):
             box.unequipped = False
             box.missing_set = bool(missing)
             box.update_trigger_status()
-            usable = not missing and any(not line.startswith(("❌", "✅")) for line in effects)
+            usable = not missing and any(not line.startswith(("❌", "✅", "📌")) for line in effects)
             box.setEnabled(usable or (box.missing_set and box.isChecked()))
             detail = [f"<b>{escape(title)}</b>"]
             if groups:

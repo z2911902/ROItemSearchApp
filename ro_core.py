@@ -83,6 +83,36 @@ def missing_trigger_items(groups, slots):
     missing = [[name for name in group if name not in equipped] for group in groups]
     if not missing or not all(missing): return []
     return [" 或 ".join("、".join(group) for group in missing)] if len(missing) > 1 else missing[0]
+def _trigger_formula_line(line, defined):
+    """Validate arithmetic only. The equipment parser evaluates it with live refine values."""
+    assignment = re.fullmatch(r"([A-Za-z_]\w*)\s*=\s*(.+)", line)
+    call = re.fullmatch(r"(?:Race|Class)?(?:Add|Sub)\w+\((?:\d+\s*,\s*)*([^,]+)\)", line)
+    if not assignment and not call:
+        return False
+    expr = assignment[2] if assignment else call[1]
+    expr = re.sub(r"\bmath\.floor\(", "(", expr)
+    expr = re.sub(r"\bGetRefineLevel\((?:\d+|GetLocation\(\))\)", "0", expr)
+    if len(expr) > 512 or not re.fullmatch(r"[A-Za-z0-9_()+*/ \t-]+", expr):
+        return False
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id not in defined:
+                return False
+        elif isinstance(node, ast.Constant):
+            if type(node.value) is not int:
+                return False
+        elif not isinstance(node, (ast.Expression, ast.Load, ast.BinOp, ast.UnaryOp,
+                                   ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub)):
+            return False
+    if assignment:
+        defined.add(assignment[1])
+    return True
+
+
 def read_attack_triggers(text):
     result = TriggerRows(); rows = calls = None
     for line in text.splitlines():
@@ -92,8 +122,8 @@ def read_attack_triggers(text):
         elif line.startswith("Requires = ") and rows is not None:
             result.requirements[item_id, len(rows)] = parse_trigger_groups(json.loads(line[11:-1]))
         elif line.startswith("Source = ") and rows is not None:
-            source = json.loads(line[9:-1]); calls = []
-        elif calls is not None and re.fullmatch(r"(?:Race|Class)?(?:Add|Sub)\w+\(\d+(?:, \d+)*(?: \* GetRefineLevel\(GetLocation\(\)\))?\)", line): calls.append(line)
+            source = json.loads(line[9:-1]); calls = []; defined = set()
+        elif calls is not None and _trigger_formula_line(line, defined): calls.append(line)
         elif calls is not None and line in ("PerfectDamage(1)", "SetIgnoreDEFClass(0)"): calls.append(line)
         elif calls is not None and re.fullmatch(r"if GetRefineLevel\(GetLocation\(\)\) >= \d+ then|end", line): calls.append(line)
         elif line == "end }," and calls is not None: rows.append((source, "\n".join(calls))); calls = None
@@ -3643,7 +3673,9 @@ def calculate_equipment_effects(
                 calls, request, data, grade=slot.grade,
                 current_location_slot=slot.slot_id, context=context, dependencies=dependencies,
             )
-            add_effect_lines(effect_dict, lines, f"觸發能力：{item_name}（{slot.part_name}）")
+            # Variable assignments explain the formula in the tooltip, but aren't bonuses.
+            bonuses = [line for line in lines if not line.startswith("📌")]
+            add_effect_lines(effect_dict, bonuses, f"觸發能力：{item_name}（{slot.part_name}）")
 
     # 比照 Desktop，直接由名稱收集已裝備 ID（裝備 + 卡片）。
     equipped_ids: set[int] = set()

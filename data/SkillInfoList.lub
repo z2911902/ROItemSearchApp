@@ -621,13 +621,13 @@ SKILL_INFO_LIST = {
 	},
 	[SKID.SG_SUN_ANGER] = {
 		"SG_SUN_ANGER",
-		["SkillName"] = "太陽的憤怒",
-		["MaxLv"] = 3,
-		["SpAmount"] = { 0, 0, 0 },
-		["bSeperateLv"] = false,
-		["IsPassive"] = true,
-		["AttackRange"] = { 1, 1, 1 },
-		["_NeedSkillList"] = {
+		SkillName = "太陽的憤怒",
+		MaxLv = 3,
+		SpAmount = { 0, 0, 0 },
+		bSeperateLv = false,
+		IsPassive = true,
+		AttackRange = { 1, 1, 1 },
+		_NeedSkillList = {
 			{ SKID.SG_HATE, 1 }
 		}
 	},
