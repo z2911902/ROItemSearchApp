@@ -21271,7 +21271,14 @@ Item = {
 	},
 	[19976] = {
 		Type = "armor",
-		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
+		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
+		OnStartEquip = function()
+			AddMeleeAttackDamage(1, 20)
+			AddRangeAttackDamage(1, 20)
+			AddExtParam(0, 52, 200)
+			AddGuideAttack(10)
+		end,
+		Combiitem = { 2000005220 }
 	},
 	[19977] = {
 		Type = "armor",
@@ -22786,7 +22793,13 @@ Item = {
 	},
 	[20592] = {
 		Type = "armor",
-		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
+		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
+		OnStartEquip = function()
+			SubSFCTEquipAmount(20592, 300, 0)
+			AddExtParam(0, 111, 10)
+			AddExtParam(0, 112, 10)
+		end,
+		Combiitem = { 2000005220, 2000005221 }
 	},
 	[20593] = {
 		Type = "armor",
@@ -38930,7 +38943,12 @@ Item = {
 	},
 	[31908] = {
 		Type = "armor",
-		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
+		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
+		OnStartEquip = function()
+			AddExtParam(0, 140, 20)
+			SubSpellCastTime(15)
+		end,
+		Combiitem = { 2000005221 }
 	},
 	[31911] = {
 		Type = "armor",
@@ -64787,7 +64805,12 @@ Item = {
 	},
 	[410295] = {
 		Type = "armor",
-		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
+		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
+		OnStartEquip = function()
+			AddExtParam(0, 54, 1)
+			SubSpellDelay(15)
+		end,
+		Combiitem = { 2000005220, 2000005221 }
 	},
 	[420304] = {
 		Type = "armor",
@@ -78807,22 +78830,7 @@ Item = {
 	},
 	[410338] = {
 		Type = "armor",
-		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
-		OnStartEquip = function()
-			AddEXPPercent_KillRace(9999, 20)
-			AddReceiveItem_Equip(5)
-			SubSFCTEquipAmount(410338, 300, 0)
-			AddDamage_Size(1, 0, 8)
-			AddDamage_Size(1, 1, 8)
-			AddDamage_Size(1, 2, 8)
-			AddMDamage_Size(1, 0, 8)
-			AddMDamage_Size(1, 1, 8)
-			AddMDamage_Size(1, 2, 8)
-			RaceAddDamage(9999, 8)
-			AddMdamage_Race(9999, 8)
-			AddDamage_Property(1, 10, 8)
-			AddMDamage_Property(1, 10, 8)
-		end
+		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
 	},
 	[400993] = {
 		Type = "armor",
@@ -83895,6 +83903,35 @@ Item = {
 			end
 		end,
 		Combiitem = { 2000005211, 2000005212 }
+	},
+	[421075] = {
+		Type = "armor",
+		Stat = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
+		OnStartEquip = function()
+			Condition(14, 9999, 100)
+			AddEXPPercent_KillRace(9999, 10)
+			AddIgnore_RES_RacePercent(6, 10)
+			AddIgnore_RES_RacePercent(8, 10)
+			AddIgnore_RES_RacePercent(0, 10)
+			AddIgnore_RES_RacePercent(9, 10)
+			AddIgnore_RES_RacePercent(3, 10)
+			AddIgnore_RES_RacePercent(2, 10)
+			AddIgnore_RES_RacePercent(5, 10)
+			AddIgnore_RES_RacePercent(4, 10)
+			AddIgnore_RES_RacePercent(7, 10)
+			AddIgnore_RES_RacePercent(1, 10)
+			AddIgnore_MRES_RacePercent(6, 10)
+			AddIgnore_MRES_RacePercent(8, 10)
+			AddIgnore_MRES_RacePercent(0, 10)
+			AddIgnore_MRES_RacePercent(9, 10)
+			AddIgnore_MRES_RacePercent(3, 10)
+			AddIgnore_MRES_RacePercent(2, 10)
+			AddIgnore_MRES_RacePercent(5, 10)
+			AddIgnore_MRES_RacePercent(4, 10)
+			AddIgnore_MRES_RacePercent(7, 10)
+			AddIgnore_MRES_RacePercent(1, 10)
+			EnableSkill(1013, 1)
+		end
 	},
 	[2278] = {
 		Type = "armor",
@@ -234245,6 +234282,24 @@ Combiitem = {
 				AddIgnore_MRES_RacePercent(7, 10)
 				AddIgnore_MRES_RacePercent(1, 10)
 			end
+		end
+	},
+	[2000005220] = {
+		Item = { 19976, 20592, 410295 },
+		OnStartEquip = function()
+			AddExtParam(0, 41, 100)
+			RaceAddDamage(9999, 10)
+			SetIgnoreDefRace_Percent(9999, 30)
+			AddEXPPercent_KillRace(9999, 10)
+		end
+	},
+	[2000005221] = {
+		Item = { 31908, 20592, 410295 },
+		OnStartEquip = function()
+			AddExtParam(0, 200, 100)
+			AddMdamage_Race(9999, 10)
+			SetIgnoreMdefRace(9999, 30)
+			AddEXPPercent_KillRace(9999, 10)
 		end
 	}
 }

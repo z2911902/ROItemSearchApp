@@ -14167,24 +14167,6 @@ tbl = {
 		ClassNum = 1878,
 		costume = true
 	},
-	[19976] = {
-		unidentifiedDisplayName = "帽子",
-		unidentifiedResourceName = "캡",
-		unidentifiedDescriptionName = { "尚未鑑定；可用 [放大鏡]來鑑定物品。" },
-		identifiedDisplayName = "(服飾)貓咪聖誕帽",
-		identifiedResourceName = "C고양이산타모자",
-		identifiedDescriptionName = {
-			"居住在綿綿島的貓咪們在冬天時會戴的帽子。",
-			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
-			"系列 : ^777777服飾裝備^000000 防禦 : ^7777770^000000",
-			"位置 : ^777777頭上^000000 重量 : ^7777770^000000",
-			"要求等級 : ^7777771^000000",
-			"裝備 : ^777777全職業^000000"
-		},
-		slotCount = 0,
-		ClassNum = 1144,
-		costume = true
-	},
 	[20232] = {
 		unidentifiedDisplayName = "髮飾",
 		unidentifiedResourceName = "리본",
@@ -105582,25 +105564,6 @@ tbl = {
 		slotCount = 0,
 		ClassNum = 0
 	},
-	[20592] = {
-		unidentifiedDisplayName = "披肩",
-		unidentifiedResourceName = "후드",
-		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
-		identifiedDisplayName = "(服飾)聖誕老公公禮物包",
-		identifiedResourceName = "Santa_Backpack",
-		identifiedDescriptionName = {
-			"背上的束口袋讓人聯想起聖誕老人攜帶的禮物袋，",
-			"等待聖誕節的麋鹿夫玩偶彷彿很興奮地露出頭來。",
-			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
-			"系列 : ^777777服飾裝備^000000 防禦 :  ^7777770^000000",
-			"位置 : ^777777披肩 ^000000 重量 : ^7777770^000000",
-			"要求等級 : ^7777771^000000",
-			"裝備 : ^777777全職業^000000"
-		},
-		slotCount = 0,
-		ClassNum = 70,
-		costume = true
-	},
 	[490208] = {
 		unidentifiedDisplayName = "飾品",
 		unidentifiedResourceName = "링",
@@ -165942,24 +165905,6 @@ tbl = {
 		},
 		slotCount = 0,
 		ClassNum = 56,
-		costume = true
-	},
-	[31908] = {
-		unidentifiedDisplayName = "帽子",
-		unidentifiedResourceName = "캡",
-		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
-		identifiedDisplayName = "(服飾)聖誕鹿角頭飾",
-		identifiedResourceName = "사슴뿔신사모자",
-		identifiedDescriptionName = {
-			"用小鹿角裝飾的紳士帽子，一般用在輕鬆的慶典或派對上。",
-			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
-			"系列 : ^777777服飾裝備^000000 防禦 : ^7777770^000000",
-			"位置 : ^777777頭上^000000 重量 : ^7777770^000000",
-			"要求等級 : ^7777771^000000",
-			"裝備 : ^777777全職業^000000"
-		},
-		slotCount = 0,
-		ClassNum = 811,
 		costume = true
 	},
 	[23781] = {
@@ -331781,24 +331726,6 @@ tbl = {
 		ClassNum = 2488,
 		costume = true
 	},
-	[410295] = {
-		unidentifiedDisplayName = "飾品",
-		unidentifiedResourceName = "리본",
-		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
-		identifiedDisplayName = "(服飾)平安夜聖誕鈴",
-		identifiedResourceName = "WinterNightBells",
-		identifiedDescriptionName = {
-			"詮釋聖誕節冬夜響起的鈴聲服裝。",
-			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
-			"系列 : ^777777服飾裝備^000000 防禦 : ^7777770^000000",
-			"位置 : ^777777頭中^000000 重量 : ^7777770^000000",
-			"要求等級 : ^7777771^000000",
-			"裝備 : ^777777全職業^000000"
-		},
-		slotCount = 0,
-		ClassNum = 0,
-		costume = true
-	},
 	[420304] = {
 		unidentifiedDisplayName = "飾品",
 		unidentifiedResourceName = "리본",
@@ -332031,7 +331958,7 @@ tbl = {
 		identifiedDisplayName = "皇家狩獵鎧甲A款",
 		identifiedResourceName = "Cursed_Devils_Mail_A",
 		identifiedDescriptionName = {
-			"為使參與狩獵祭的獵手更有效狩獵而特製的鎧甲。",
+			"為使參與狩獵祭的獵人更有效狩獵而特製的鎧甲。",
 			"^ffffff_^000000",
 			"ATK+100。",
 			"精煉每+2，ATK+10。",
@@ -332055,7 +331982,7 @@ tbl = {
 		identifiedDisplayName = "皇家狩獵鎧甲B款",
 		identifiedResourceName = "Kingly_Armor",
 		identifiedDescriptionName = {
-			"為使參與狩獵祭的獵手更有效狩獵而特製的鎧甲。",
+			"為使參與狩獵祭的獵人更有效狩獵而特製的鎧甲。",
 			"^ffffff_^000000",
 			"MATK+100。",
 			"精煉每+2，MATK+10。",
@@ -332079,7 +332006,7 @@ tbl = {
 		identifiedDisplayName = "皇家狩獵戰靴A款",
 		identifiedResourceName = "Cursed_Devils_Boots_A",
 		identifiedDescriptionName = {
-			"為使參與狩獵祭的獵手更有效狩獵而特製的戰靴。",
+			"為使參與狩獵祭的獵人更有效狩獵而特製的戰靴。",
 			"^ffffff_^000000",
 			"MSP+200。",
 			"精煉每+2，MSP+20。",
@@ -332103,7 +332030,7 @@ tbl = {
 		identifiedDisplayName = "皇家狩獵戰靴B款",
 		identifiedResourceName = "Kingly_Boots",
 		identifiedDescriptionName = {
-			"為使參與狩獵祭的獵手更有效狩獵而特製的戰靴。",
+			"為使參與狩獵祭的獵人更有效狩獵而特製的戰靴。",
 			"^ffffff_^000000",
 			"MSP+200。",
 			"精煉每+2，MSP+20。",
@@ -332127,7 +332054,7 @@ tbl = {
 		identifiedDisplayName = "皇家狩獵斗篷A款",
 		identifiedResourceName = "Cursed_Devils_Manteau_A",
 		identifiedDescriptionName = {
-			"為使參與狩獵祭的獵手更有效狩獵而特製的斗篷。",
+			"為使參與狩獵祭的獵人更有效狩獵而特製的斗篷。",
 			"^ffffff_^000000",
 			"MHP+1000。",
 			"精煉每+2，MHP+100。",
@@ -332151,7 +332078,7 @@ tbl = {
 		identifiedDisplayName = "皇家狩獵斗篷B款",
 		identifiedResourceName = "Kingly_Manteau",
 		identifiedDescriptionName = {
-			"為使參與狩獵祭的獵手更有效狩獵而特製的斗篷。",
+			"為使參與狩獵祭的獵人更有效狩獵而特製的斗篷。",
 			"^ffffff_^000000",
 			"MHP+1000。",
 			"精煉每+2，MHP+100。",
@@ -380991,12 +380918,6 @@ tbl = {
 		identifiedResourceName = "C_Helm_Of_Ra_KR",
 		identifiedDescriptionName = {
 			"以象徵太陽神的金色火鳥為造型所設計的服飾。",
-			"擊殺魔物獲得的經驗值+20%，掉寶率+5%，",
-			"固定詠唱-0.3秒，",
-			"對全體型的物理/魔法傷害+8%，",
-			"對全種族的物理/魔法傷害+8%，",
-			"對全屬性對象的物理/魔法傷害+8%。",
-			"^ff0000(活動能力將於12/22維護時刪除)^000000",
 			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
 			"系列：^777777服飾裝備^000000 防禦：^7777770^000000",
 			"位置：^777777頭中^000000 重量：^7777770^000000",
@@ -399103,7 +399024,7 @@ tbl = {
 		unidentifiedDisplayName = "物理型魔力調律公式",
 		unidentifiedResourceName = "Physical_TuningScroll",
 		unidentifiedDescriptionName = {
-			"記載魔力調律公式的卷軸，可用於調整遭無秩序且異質的次元魔力侵蝕的裝備。",
+			"記載魔力調律公式的卷軸，可用於調整遭零秩序且異質的次元魔力侵蝕的裝備。",
 			"用於調整具有物理特性的武器。",
 			"^ffffff_^000000",
 			"重量 : ^7777771^000000"
@@ -399111,7 +399032,7 @@ tbl = {
 		identifiedDisplayName = "物理型魔力調律公式",
 		identifiedResourceName = "Physical_TuningScroll",
 		identifiedDescriptionName = {
-			"記載魔力調律公式的卷軸，可用於調整遭無秩序且異質的次元魔力侵蝕的裝備。",
+			"記載魔力調律公式的卷軸，可用於調整遭零秩序且異質的次元魔力侵蝕的裝備。",
 			"用於調整具有物理特性的武器。",
 			"^ffffff_^000000",
 			"重量 : ^7777771^000000"
@@ -399124,7 +399045,7 @@ tbl = {
 		unidentifiedDisplayName = "魔法型魔力調律公式",
 		unidentifiedResourceName = "Magical_TuningScroll",
 		unidentifiedDescriptionName = {
-			"記載魔力調律公式的卷軸，可用於調整遭無秩序且異質的次元魔力侵蝕的裝備。",
+			"記載魔力調律公式的卷軸，可用於調整遭零秩序且異質的次元魔力侵蝕的裝備。",
 			"用於調整具有魔法特性的武器。",
 			"^ffffff_^000000",
 			"重量 : ^7777771^000000"
@@ -399132,7 +399053,7 @@ tbl = {
 		identifiedDisplayName = "魔法型魔力調律公式",
 		identifiedResourceName = "Magical_TuningScroll",
 		identifiedDescriptionName = {
-			"記載魔力調律公式的卷軸，可用於調整遭無秩序且異質的次元魔力侵蝕的裝備。",
+			"記載魔力調律公式的卷軸，可用於調整遭零秩序且異質的次元魔力侵蝕的裝備。",
 			"用於調整具有魔法特性的武器。",
 			"^ffffff_^000000",
 			"重量 : ^7777771^000000"
@@ -399192,10 +399113,10 @@ tbl = {
 	[1002337] = {
 		unidentifiedDisplayName = "不滅的魔力書",
 		unidentifiedResourceName = "Immortal_SpellScroll",
-		unidentifiedDescriptionName = { "記載著自扭曲、無秩序且異質、宛若混沌本身的魔力中提取不朽之力資訊的魔力書。", "^ffffff_^000000", "重量 : ^7777771^000000" },
+		unidentifiedDescriptionName = { "記載著自扭曲、零秩序且異質、宛若混沌本身的魔力中提取不朽之力資訊的魔力書。", "^ffffff_^000000", "重量 : ^7777771^000000" },
 		identifiedDisplayName = "不滅的魔力書",
 		identifiedResourceName = "Immortal_SpellScroll",
-		identifiedDescriptionName = { "記載著自扭曲、無秩序且異質、宛若混沌本身的魔力中提取不朽之力資訊的魔力書。", "^ffffff_^000000", "重量 : ^7777771^000000" },
+		identifiedDescriptionName = { "記載著自扭曲、零秩序且異質、宛若混沌本身的魔力中提取不朽之力資訊的魔力書。", "^ffffff_^000000", "重量 : ^7777771^000000" },
 		slotCount = 0,
 		ClassNum = 0,
 		costume = false,
@@ -399227,7 +399148,7 @@ tbl = {
 		unidentifiedDisplayName = "糾纏奇點",
 		unidentifiedResourceName = "Entwined_Singularity",
 		unidentifiedDescriptionName = {
-			"無秩序且異質的魔力不穩定融合，使邊界魔力達到奇點。",
+			"零秩序且異質的魔力不穩定融合，使邊界魔力達到奇點。",
 			"時空魔力彼此交織，試圖穩定不穩定的狀態。",
 			"似乎能在這個奇點中，隱約看見某種東西。",
 			"^ffffff_^000000",
@@ -399237,7 +399158,7 @@ tbl = {
 		identifiedDisplayName = "糾纏奇點",
 		identifiedResourceName = "Entwined_Singularity",
 		identifiedDescriptionName = {
-			"無秩序且異質的魔力不穩定融合，使邊界魔力達到奇點。",
+			"零秩序且異質的魔力不穩定融合，使邊界魔力達到奇點。",
 			"時空魔力彼此交織，試圖穩定不穩定的狀態。",
 			"似乎能在這個奇點中，隱約看見某種東西。",
 			"^ffffff_^000000",
@@ -399253,7 +399174,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界奇點",
 		unidentifiedResourceName = "Singularity_Of_Fron",
 		unidentifiedDescriptionName = {
-			"無秩序且異質的魔力彼此融合，在扭曲的時間與次元邊界超越極限，最終凝聚成一個小巧的球體奇點。",
+			"零秩序且異質的魔力彼此融合，在扭曲的時間與次元邊界超越極限，最終凝聚成一個小巧的球體奇點。",
 			"似乎能在球體中，隱約看見某種東西。",
 			"^ffffff_^000000",
 			"要求等級 : ^777777270^000000",
@@ -399262,7 +399183,7 @@ tbl = {
 		identifiedDisplayName = "邊界奇點",
 		identifiedResourceName = "Singularity_Of_Fron",
 		identifiedDescriptionName = {
-			"無秩序且異質的魔力彼此融合，在扭曲的時間與次元邊界超越極限，最終凝聚成一個小巧的球體奇點。",
+			"零秩序且異質的魔力彼此融合，在扭曲的時間與次元邊界超越極限，最終凝聚成一個小巧的球體奇點。",
 			"似乎能在球體中，隱約看見某種東西。",
 			"^ffffff_^000000",
 			"要求等級 : ^777777270^000000",
@@ -399277,7 +399198,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界龍爵雙手劍)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手劍魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手劍魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手劍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手劍",
@@ -399295,7 +399216,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界龍爵雙手劍)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手劍魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手劍魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手劍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手劍",
@@ -399318,7 +399239,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界帝國長矛)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的矛魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的矛魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的矛。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的矛",
@@ -399336,7 +399257,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界帝國長矛)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的矛魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的矛魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的矛。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的矛",
@@ -399359,7 +399280,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界機甲雙手斧)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手斧魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手斧魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手斧。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手斧",
@@ -399377,7 +399298,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界機甲雙手斧)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手斧魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手斧魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手斧。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手斧",
@@ -399400,7 +399321,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界生命棒槌)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的鈍器魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的鈍器魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的鈍器。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的鈍器",
@@ -399418,7 +399339,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界生命棒槌)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的鈍器魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的鈍器魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的鈍器。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的鈍器",
@@ -399441,7 +399362,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界影武卡塔勒拳刃)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的卡塔勒拳刃魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的卡塔勒拳刃魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的卡塔勒拳刃。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的卡塔勒拳刃",
@@ -399459,7 +399380,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界影武卡塔勒拳刃)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的卡塔勒拳刃魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的卡塔勒拳刃魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的卡塔勒拳刃。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的卡塔勒拳刃",
@@ -399482,7 +399403,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界深淵匕首)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的短劍魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的短劍魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的短劍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的短劍",
@@ -399500,7 +399421,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界深淵匕首)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的短劍魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的短劍魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的短劍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的短劍",
@@ -399523,7 +399444,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界雙手魔杖)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手杖",
@@ -399541,7 +399462,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界雙手魔杖)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手杖",
@@ -399564,7 +399485,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界元素之書)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -399582,7 +399503,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界元素之書)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -399605,7 +399526,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界樞機權杖)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的手杖",
@@ -399623,7 +399544,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界樞機權杖)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的手杖",
@@ -399646,7 +399567,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界聖裁龍爪拳套)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的拳套魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的拳套魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的拳套。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的拳套",
@@ -399664,7 +399585,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界聖裁龍爪拳套)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的拳套魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的拳套魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的拳套。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的拳套",
@@ -399687,7 +399608,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界風鷹戰弩)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的弓魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的弓魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的弓。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的弓",
@@ -399705,7 +399626,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界風鷹戰弩)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的弓魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的弓魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的弓。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的弓",
@@ -399728,7 +399649,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界天籟小提琴)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的樂器魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的樂器魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的樂器。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的樂器",
@@ -399746,7 +399667,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界天籟小提琴)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的樂器魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的樂器魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的樂器。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的樂器",
@@ -399769,7 +399690,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界舞靈皮鞭)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的鞭子魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的鞭子魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的鞭子。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的鞭子",
@@ -399787,7 +399708,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界舞靈皮鞭)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的鞭子魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的鞭子魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的鞭子。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的鞭子",
@@ -399810,7 +399731,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界月光風魔飛鏢)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的風魔飛鏢魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的風魔飛鏢魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的風魔飛鏢。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的風魔飛鏢",
@@ -399828,7 +399749,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界月光風魔飛鏢)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的風魔飛鏢魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的風魔飛鏢魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的風魔飛鏢。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的風魔飛鏢",
@@ -399851,7 +399772,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界夜行來福槍)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的槍魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的槍魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的槍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的槍",
@@ -399869,7 +399790,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界夜行來福槍)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的槍魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的槍魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的槍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的槍",
@@ -399892,7 +399813,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界天帝戰鬥集)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -399910,7 +399831,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界天帝戰鬥集)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -399933,7 +399854,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界靈杖)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手杖",
@@ -399951,7 +399872,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界靈杖)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手杖",
@@ -399974,7 +399895,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界終極權杖)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的手杖",
@@ -399992,7 +399913,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界終極權杖)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的手杖魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的手杖",
@@ -400015,7 +399936,7 @@ tbl = {
 		unidentifiedDisplayName = "邊界調律(邊界心靈狐尾杖)",
 		unidentifiedResourceName = "Fron_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的狐尾草魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的狐尾草魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的狐尾草。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的狐尾草",
@@ -400033,7 +399954,7 @@ tbl = {
 		identifiedDisplayName = "邊界調律(邊界心靈狐尾杖)",
 		identifiedResourceName = "Fron_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的狐尾草魔力流動的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的狐尾草魔力流動的咒語書。",
 			"可用於精煉+10以上的被侵蝕的狐尾草。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的狐尾草",
@@ -400056,7 +399977,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(驚駭森靈皇后魂矛)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的長矛魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的長矛魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的長矛。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的長矛",
@@ -400075,7 +399996,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(驚駭森靈皇后魂矛)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的長矛魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的長矛魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的長矛。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的長矛",
@@ -400100,7 +400021,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(伊斯佩塔爾矛)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的矛魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的矛魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的矛。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的矛",
@@ -400119,7 +400040,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(伊斯佩塔爾矛)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的矛魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的矛魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的矛。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的矛",
@@ -400144,7 +400065,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(熊槍十字弓)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的弓魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的弓魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的弓。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的弓",
@@ -400163,7 +400084,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(熊槍十字弓)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的弓魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的弓魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的弓。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的弓",
@@ -400188,7 +400109,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(法爾克斯劍)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的劍魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的劍魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的劍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的劍",
@@ -400207,7 +400128,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(法爾克斯劍)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的劍魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的劍魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的劍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的劍",
@@ -400232,7 +400153,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(烏普奧特之杖)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手杖魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手杖魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手杖",
@@ -400251,7 +400172,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(烏普奧特之杖)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的雙手杖魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的雙手杖魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的雙手杖。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的雙手杖",
@@ -400276,7 +400197,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(元素精靈魔法書)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -400295,7 +400216,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(元素精靈魔法書)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -400320,7 +400241,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(特務榴彈發射器)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的槍魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的槍魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的槍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的槍",
@@ -400339,7 +400260,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(特務榴彈發射器)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的槍魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的槍魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的槍。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的槍",
@@ -400364,7 +400285,7 @@ tbl = {
 		unidentifiedDisplayName = "異次元調律(赤月之書)",
 		unidentifiedResourceName = "A_DM_Fix",
 		unidentifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -400383,7 +400304,7 @@ tbl = {
 		identifiedDisplayName = "異次元調律(赤月之書)",
 		identifiedResourceName = "A_DM_Fix",
 		identifiedDescriptionName = {
-			"可用於調律遭無秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
+			"可用於調律遭零秩序且異質魔力侵蝕的書魔力流動，並變形為在異次元發現的武器的咒語書。",
 			"可用於精煉+10以上的被侵蝕的書。",
 			"^32CD32[需要的武器]^000000",
 			"精煉+10以上的被侵蝕的書",
@@ -401323,7 +401244,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的雙手劍",
 		identifiedResourceName = "Encroached_T_Sword",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的雙手劍。",
+			"被零秩序且異質魔力侵蝕的雙手劍。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777雙手劍^000000 攻擊 : ^777777100^000000",
@@ -401377,7 +401298,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的拳刃",
 		identifiedResourceName = "Encroached_Katar",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的拳刃。",
+			"被零秩序且異質魔力侵蝕的拳刃。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777拳刃^000000 攻擊 : ^777777100^000000",
@@ -401431,7 +401352,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的雙手斧",
 		identifiedResourceName = "Encroached_T_Axe",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的雙手斧。",
+			"被零秩序且異質魔力侵蝕的雙手斧。",
 			"無法發揮任何能力。",
 			"不會損壞。",
 			"^ffffff_^000000",
@@ -401486,7 +401407,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的雙手矛",
 		identifiedResourceName = "Encroached_T_Spear",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的雙手矛。",
+			"被零秩序且異質魔力侵蝕的雙手矛。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777雙手矛^000000 攻擊 : ^777777100^000000",
@@ -401539,7 +401460,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的雙手杖",
 		identifiedResourceName = "Encroached_T_Staff",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的雙手杖。",
+			"被零秩序且異質魔力侵蝕的雙手杖。",
 			"無法發揮任何能力。",
 			"不會損壞。",
 			"MATK+100。",
@@ -401663,7 +401584,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的風魔飛鏢",
 		identifiedResourceName = "Encroached_Humma",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的風魔飛鏢。",
+			"被零秩序且異質魔力侵蝕的風魔飛鏢。",
 			"無法發揮任何能力。",
 			"不會損壞。",
 			"^ffffff_^000000",
@@ -401719,7 +401640,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的弓",
 		identifiedResourceName = "Encroached_Bow",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的弓。",
+			"被零秩序且異質魔力侵蝕的弓。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777弓^000000 攻擊 : ^777777100^000000",
@@ -401808,7 +401729,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的槍",
 		identifiedResourceName = "Encroached_Rifle",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的槍。",
+			"被零秩序且異質魔力侵蝕的槍。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777來福槍^000000 攻擊 : ^777777100^000000",
@@ -401896,7 +401817,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的劍",
 		identifiedResourceName = "Encroached_Sword",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的單手劍。",
+			"被零秩序且異質魔力侵蝕的單手劍。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777劍^000000 攻擊 : ^77777750^000000",
@@ -401948,7 +401869,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的短劍",
 		identifiedResourceName = "Encroached_Dagger",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的短劍。",
+			"被零秩序且異質魔力侵蝕的短劍。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777短劍^000000 攻擊 : ^77777750^000000",
@@ -402003,7 +401924,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的矛",
 		identifiedResourceName = "Encroached_Spear",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的單手矛。",
+			"被零秩序且異質魔力侵蝕的單手矛。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777單手矛^000000 攻擊 : ^77777750^000000",
@@ -402092,7 +402013,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的書",
 		identifiedResourceName = "Encroached_Book",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的書。",
+			"被零秩序且異質魔力侵蝕的書。",
 			"無法發揮任何能力。",
 			"MATK+50。",
 			"^ffffff_^000000",
@@ -402251,7 +402172,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的杖",
 		identifiedResourceName = "Encroached_Staff",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的單手杖。",
+			"被零秩序且異質魔力侵蝕的單手杖。",
 			"無法發揮任何能力。",
 			"不會損壞。",
 			"MATK+50。",
@@ -402273,7 +402194,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的狐尾草",
 		identifiedResourceName = "Encroached_Foxtail",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的狐尾草。",
+			"被零秩序且異質魔力侵蝕的狐尾草。",
 			"無法發揮任何能力。",
 			"不會損壞。",
 			"MATK+50。",
@@ -402400,7 +402321,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的拳套",
 		identifiedResourceName = "Encroached_Knuckle",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的拳套。",
+			"被零秩序且異質魔力侵蝕的拳套。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777拳套^000000 攻擊 : ^77777750^000000",
@@ -402454,7 +402375,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的樂器",
 		identifiedResourceName = "Encroached_Instrument",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的樂器。",
+			"被零秩序且異質魔力侵蝕的樂器。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777樂器^000000 攻擊 : ^77777750^000000",
@@ -402508,7 +402429,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的鞭子",
 		identifiedResourceName = "Encroached_Whip",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的鞭子。",
+			"被零秩序且異質魔力侵蝕的鞭子。",
 			"無法發揮任何能力。",
 			"^ffffff_^000000",
 			"系列 : ^777777鞭子^000000 攻擊 : ^77777750^000000",
@@ -402562,7 +402483,7 @@ tbl = {
 		identifiedDisplayName = "被侵蝕的鈍器",
 		identifiedResourceName = "Encroached_Mace",
 		identifiedDescriptionName = {
-			"被無秩序且異質魔力侵蝕的鈍器。",
+			"被零秩序且異質魔力侵蝕的鈍器。",
 			"無法發揮任何能力。",
 			"不會損壞。",
 			"^ffffff_^000000",
@@ -402896,6 +402817,173 @@ tbl = {
 		identifiedDisplayName = "2026 12月轉蛋Ⅱ",
 		identifiedResourceName = "GBaby_Xmas_Scroll_TW",
 		identifiedDescriptionName = { "販售期間：2026.12.15~2027.01.05", "重量：^7777771^000000" },
+		slotCount = 0,
+		ClassNum = 0,
+		costume = false
+	},
+	[421075] = {
+		unidentifiedDisplayName = "飾品",
+		unidentifiedResourceName = "리본",
+		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
+		identifiedDisplayName = "(服飾)瘋兔粉雪圍巾",
+		identifiedResourceName = "C_LunaticMuffler_Pink",
+		identifiedDescriptionName = {
+			"粉雪輕輕落在肩頭，化作一條兔耳般蓬鬆的圍巾，讓你在冰原漫步時，也像帶著一團暖呼呼的雲。",
+			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
+			"^ffffff_^000000",
+			"^CC3D3D[活動限定能力]^000000",
+			"無限移動加速。",
+			"擊殺魔物獲得的經驗值+10%。",
+			"無視全種族(玩家除外)的物理、魔法抵抗力10%。",
+			"可使用「貪婪Lv1」。",
+			"^ff0000(活動限定能力預計於2027/01/19維護後刪除。) ^000000",
+			"^ffffff_^000000",
+			"系列：^777777服飾裝備^000000 防禦：^7777770^000000",
+			"位置：^777777頭下^000000 重量：^7777770^000000",
+			"防具等級：^7777771^000000",
+			"要求等級：^7777771^000000",
+			"裝備：^777777全職業^000000"
+		},
+		slotCount = 0,
+		ClassNum = 2968,
+		costume = true
+	},
+	[19976] = {
+		unidentifiedDisplayName = "帽子",
+		unidentifiedResourceName = "캡",
+		unidentifiedDescriptionName = { "尚未鑑定；可用 [放大鏡]來鑑定物品。" },
+		identifiedDisplayName = "(服飾)貓咪聖誕帽",
+		identifiedResourceName = "C고양이산타모자",
+		identifiedDescriptionName = {
+			"居住在綿綿島的貓咪們在冬天時會戴的帽子。",
+			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
+			"^ffffff_^000000",
+			"^CC3D3D[活動限定能力]^000000",
+			"CRI+20、近/遠距離物理傷害+20%、誘導攻擊+10%。",
+			"^ffffff_^000000",
+			"當搭配「(服飾)聖誕老公公禮物包、(服飾)平安夜聖誕鈴」時，",
+			"ATK+100、對全種族對象的物理傷害+10%、無視全種族對象(玩家除外)的物理防禦30%、擊殺魔物獲得的經驗值再+10%。",
+			"^ff0000(活動限定能力預計於2027/01/19維護後刪除。) ^000000",
+			"^ffffff_^000000",
+			"系列 : ^777777服飾裝備^000000 防禦 : ^7777770^000000",
+			"位置 : ^777777頭上^000000 重量 : ^7777770^000000",
+			"要求等級 : ^7777771^000000",
+			"裝備 : ^777777全職業^000000"
+		},
+		slotCount = 0,
+		ClassNum = 1144,
+		costume = true
+	},
+	[31908] = {
+		unidentifiedDisplayName = "帽子",
+		unidentifiedResourceName = "캡",
+		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
+		identifiedDisplayName = "(服飾)聖誕鹿角頭飾",
+		identifiedResourceName = "사슴뿔신사모자",
+		identifiedDescriptionName = {
+			"用小鹿角裝飾的紳士帽子，一般用在輕鬆的慶典或派對上。",
+			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
+			"^ffffff_^000000",
+			"^CC3D3D[活動限定能力]^000000",
+			"MATK+20%、變動詠唱-15%。",
+			"^ffffff_^000000",
+			"當搭配「(服飾)聖誕老公公禮物包、(服飾)平安夜聖誕鈴」時，",
+			"MATK+100、對全種族對象的魔法傷害+10%、無視全種族對象(玩家除外)的魔法防禦30%、擊殺魔物獲得的經驗值再+10%。",
+			"^ff0000(活動限定能力預計於2027/01/19維護後刪除。) ^000000",
+			"^ffffff_^000000",
+			"系列 : ^777777服飾裝備^000000 防禦 : ^7777770^000000",
+			"位置 : ^777777頭上^000000 重量 : ^7777770^000000",
+			"要求等級 : ^7777771^000000",
+			"裝備 : ^777777全職業^000000"
+		},
+		slotCount = 0,
+		ClassNum = 811,
+		costume = true
+	},
+	[20592] = {
+		unidentifiedDisplayName = "披肩",
+		unidentifiedResourceName = "후드",
+		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
+		identifiedDisplayName = "(服飾)聖誕老公公禮物包",
+		identifiedResourceName = "Santa_Backpack",
+		identifiedDescriptionName = {
+			"背上的束口袋讓人聯想起聖誕老人攜帶的禮物袋，",
+			"等待聖誕節的麋鹿夫玩偶彷彿很興奮地露出頭來。",
+			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
+			"^ffffff_^000000",
+			"^CC3D3D[活動限定能力]^000000",
+			"固定詠唱-0.3秒、MHP+10%、MSP+10%。",
+			"^ff0000(活動限定能力預計於2027/01/19維護後刪除。) ^000000",
+			"^ffffff_^000000",
+			"系列 : ^777777服飾裝備^000000 防禦 :  ^7777770^000000",
+			"位置 : ^777777披肩 ^000000 重量 : ^7777770^000000",
+			"要求等級 : ^7777771^000000",
+			"裝備 : ^777777全職業^000000"
+		},
+		slotCount = 0,
+		ClassNum = 70,
+		costume = true
+	},
+	[410295] = {
+		unidentifiedDisplayName = "飾品",
+		unidentifiedResourceName = "리본",
+		unidentifiedDescriptionName = { "尚未鑑定；可用[放大鏡]來鑑定物品。" },
+		identifiedDisplayName = "(服飾)平安夜聖誕鈴",
+		identifiedResourceName = "WinterNightBells",
+		identifiedDescriptionName = {
+			"詮釋聖誕節冬夜響起的鈴聲服裝。",
+			"^ffffff<NAVI>^4D4DFF[可至綿綿島附魔]^000000<INFO>mal_in01,19,110,0,100,0,0</INFO></NAVI>^000000",
+			"^ffffff_^000000",
+			"^CC3D3D[活動限定能力]^000000",
+			"ASPD+1、技能後延遲-15%。",
+			"^ff0000(活動限定能力預計於2027/01/19維護後刪除。) ^000000",
+			"^ffffff_^000000",
+			"系列 : ^777777服飾裝備^000000 防禦 : ^7777770^000000",
+			"位置 : ^777777頭中^000000 重量 : ^7777770^000000",
+			"要求等級 : ^7777771^000000",
+			"裝備 : ^777777全職業^000000"
+		},
+		slotCount = 0,
+		ClassNum = 0,
+		costume = true
+	},
+	[1003402] = {
+		unidentifiedDisplayName = "回憶金球",
+		unidentifiedResourceName = "골든로드오브",
+		unidentifiedDescriptionName = {
+			"也許只是一段平凡的經歷，但經過時間淬鍊成令人無法忘懷的回憶球球，可以用這些美好回憶跟「阿喵喵」兌換活動道具。",
+			"^ff0000(該道具將於2027/01/19活動結束後刪除)^000000"
+		},
+		identifiedDisplayName = "回憶金球",
+		identifiedResourceName = "골든로드오브",
+		identifiedDescriptionName = {
+			"也許只是一段平凡的經歷，但經過時間淬鍊成令人無法忘懷的回憶球球，可以用這些美好回憶跟「阿喵喵」兌換活動道具。",
+			"^ff0000(該道具將於2027/01/19活動結束後刪除)^000000",
+			"",
+			"重量：^7777770^000000"
+		},
+		slotCount = 0,
+		ClassNum = 0,
+		costume = false
+	},
+	[108788] = {
+		unidentifiedDisplayName = "2026聖誕禮物箱",
+		unidentifiedResourceName = "크리스마스패키지",
+		unidentifiedDescriptionName = {
+			"每年聖誕跨年期間，貓咪手商隊熱銷的交換禮物盲盒，只有好孩子才能拿到禮物。",
+			"",
+			"^ff0000(該道具將於2027/01/19活動結束後刪除)^000000"
+		},
+		identifiedDisplayName = "2026聖誕禮物箱",
+		identifiedResourceName = "크리스마스패키지",
+		identifiedDescriptionName = {
+			"每年聖誕跨年期間，貓咪手商隊熱銷的交換禮物盲盒，只有好孩子才能拿到禮物。",
+			"",
+			"^ff0000(該道具將於2027/01/19活動結束後刪除)^000000",
+			"",
+			"^ff0000此道具不可與其他帳號交易。^000000",
+			"重量：^7777771^000000"
+		},
 		slotCount = 0,
 		ClassNum = 0,
 		costume = false
