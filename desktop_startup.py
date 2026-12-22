@@ -20,6 +20,7 @@ from git_data_updates import canonical_data_filename, fetch_github_blobs, git_bl
 from rune_data import RUNE_FILES, merge_rune_items
 
 from ro_core import (
+    ATTACK_TRIGGER_FILENAME,
     _runtime_merge_equipment_text,
     parse_lub_file,
     resolve_name_conflicts,
@@ -32,6 +33,7 @@ DATA_FILES = (
     *RUNE_FILES,
     "iteminfo_new.lua", "USER_iteminfo_new.lua",
     "EquipmentProperties.lua", "USER_EquipmentProperties.lua",
+    ATTACK_TRIGGER_FILENAME,
     "EnchantList.lua", "ItemDBNameTbl.lua", "ItemReformSystem.lua",
     "skilltreeview.lub", "SkillInfoList.lub", "SkillDescript.lub", "skillneme.csv",
     "skillbuff.lua", "skilldelaylist.lua", "all_skill_entries.py", "job_dict.py",
@@ -237,6 +239,9 @@ class DesktopDataLoader:
         if isinstance(include_kro, str):
             include_kro = include_kro.strip().lower() in ("1", "true", "yes", "on")
         files = DATA_FILES + KRO_FILES if include_kro else DATA_FILES
+        # Older offline installs cannot rebuild custom trigger data from the game.
+        if self.config.get("update_mode") == "local_only":
+            files = tuple(name for name in files if name != ATTACK_TRIGGER_FILENAME)
         return files + NAVIGATION_FILES
 
     @staticmethod
@@ -646,8 +651,8 @@ class DesktopDataLoader:
             )
         if not parsed or not equipment:
             raise ValueError("物品或裝備效果資料為空，請檢查資料檔案。")
-        from ro_core import ATTACK_TRIGGER_FILENAME as FILENAME, register_attack_trigger_cards
-        trigger_file = self.data_dir / FILENAME
+        from ro_core import register_attack_trigger_cards
+        trigger_file = self.data_dir / ATTACK_TRIGGER_FILENAME
         if trigger_file.is_file():
             try:
                 register_attack_trigger_cards(trigger_file.read_text(encoding="utf-8"), parsed, equipment)

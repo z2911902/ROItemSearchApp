@@ -1,6 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
 # 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
-Version = "v0.11.0-261222"
+Version = "v0.11.1-261222"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -286,7 +286,7 @@ from desktop_startup import (
     read_registry_sources, read_skill_table,
 )
 from recompile_service import RecompileService, find_outdated_data_files
-from git_data_updates import fetch_github_blobs, queue_online_updates
+from git_data_updates import USER_FILENAMES, fetch_github_blobs, queue_online_updates
 import update as program_updater
 from types import SimpleNamespace
 from ro_core import (
@@ -5558,15 +5558,15 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
         ("stateiconinfo.lua", "data/stateiconinfo.lua"),
         ("EFSTIDs.lua", "data/EFSTIDs.lua"),
         ("lapineupgradebox.lub", "data/lapineupgradebox.lub"),
+        *((name, f"data/{name}") for name in NAVIGATION_FILES),
         ("skilltreeview.lub", "data/skilltreeview.lub"),
         ("SkillInfoList.lub", "data/SkillInfoList.lub"),
         ("SkillDescript.lub", "data/SkillDescript.lub"),
     ]
-    items.extend((filename, f"data/{filename}") for filename in (*NAVIGATION_FILES, *RUNE_FILES))
+    items.extend((filename, f"data/{filename}") for filename in RUNE_FILES)
     items.extend([
         ("equipment_slot_rules.json", "data/equipment_slot_rules.json"),
-        ("USER_iteminfo_new.lua", "data/USER_iteminfo_new.lua"),
-        ("USER_EquipmentProperties.lua", "data/USER_EquipmentProperties.lua"),
+        *((name, f"data/{name}") for name in USER_FILENAMES),
         ("skillneme.csv", "data/skillneme.csv"),
         ("skillbuff.lua", "data/skillbuff.lua"),
         ("all_skill_entries.py", "data/all_skill_entries.py"),
