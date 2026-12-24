@@ -1,12 +1,13 @@
 from datetime import datetime
 import json
+import math
 import os
 import re
 import struct
 import tempfile
 import zlib
 
-from ro_core import (stage17_calc_final_def_damage, stage17_calc_final_mdef_damage,
+from ro_core import (stage24_extract_skill_timing_modifiers, stage17_calc_final_def_damage, stage17_calc_final_mdef_damage,
                      stage17_calc_final_res_damage)
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -73,6 +74,43 @@ def save_project(path, project, report):
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
+
+
+def _bonus_key(label):
+    key = re.sub(r'[\s%％]', '', label).replace('暴', '爆')
+    return {'物理命中傷害':'命中','物理命中':'命中','命中增傷':'命中','命中傷害':'命中',
+            '爆擊傷害':'爆傷','近距離物理傷害':'近傷','遠距離物理傷害':'遠傷'}.get(key, key)
+
+
+def _combat_details(host, stats):
+    effects = getattr(host, 'effect_dict_raw', {}) or {}
+    mods = stage24_extract_skill_timing_modifiers(effects, host.skill_box.currentText())
+    totals = {key: float(total) for key, *_, total in stats}
+    stat = math.sqrt(max(0, totals.get('DEX', 0) + totals.get('INT', 0)/2)/265)
+    equip = mods['variable_cast_percent']
+    skill = mods['skill_variable_cast_percent']
+    equip_left = max(0, 100 + equip + skill)
+    stat_left = max(0, 1-stat)
+    remaining = equip_left * stat_left
+    equip_label = '裝備（含技能）' if skill else '裝備'
+    formula = f'總變詠 {remaining:.2f}% = {equip_label} {equip_left:.2f}% × 素質 {stat_left*100:.2f}%'
+    reduction = 100 - remaining
+    def speed(name, unit):
+        return sum(value for prefix in ('', '(2轉以下)') for value, _ in effects.get((prefix+name, unit), []))
+    speed_rows = [('總變詠減少', f'{reduction:.2f}%'), ('裝備變詠', f'{equip:+g}%'),
+                  ('素質變詠減少', f'{stat*100:.2f}%'), ('技能專屬變詠', f'{skill:+g}%'),
+                  ('技能後延遲', f"{mods['global_post_delay_percent']:+g}%"),
+                  ('攻速', f"{-speed('攻擊後延遲','%'):+g}%　ASPD {speed('ASPD',''):+g}")]
+    combat = host.collect_character_calculation_runtime() if hasattr(host, 'collect_character_calculation_runtime') else {}
+    multiplier = float(combat.get('damage_multiplier_percent', 100))
+    tower = float(combat.get('betelgeuse_reduction_percent', 0))
+    stars, souls = combat.get('betelgeuse_def', 0), combat.get('betelgeuse_soul', 0)
+    defense = []
+    if multiplier != 100 or tower or stars or souls:
+        defense = [f'目標承傷倍率 {multiplier:g}%　星座塔 {stars} 星　亡魂 {souls} 顆',
+                   f'星座塔減傷 {tower:g}%　最終減傷 {100-multiplier*(1-tower/100):.2f}%']
+    triggers = getattr(getattr(host, 'last_core_effect_result', None), 'trigger_effects', [])
+    return defense, speed_rows, triggers, formula
 
 
 def build_report(host, title, lines, equipment_notes=None, *, app_version="未知版本", region="未知地區"):
@@ -158,8 +196,10 @@ def build_report(host, title, lines, equipment_notes=None, *, app_version="未�
         rows = [(name, [f"{attrs.get(k+'_'+prefix+'_'+str(i),0):g}%" for k,_ in columns], i == selected or i == universal) for name,i in entries]
         groups.append((label,[v for _,v in columns],rows))
     other = []
+    shown = {_bonus_key(label) for label, _ in bonus_rows}
+    defense, speed_rows, triggers, formula = _combat_details(host, stats)
     for (name,unit), contributions in (getattr(host,'effect_dict_raw',{}) or {}).items():
-        if unit != '%' or not any(w in name for w in ('傷害','增傷')):
+        if _bonus_key(name) in shown or unit != '%' or not any(w in name for w in ('傷害','增傷')):
             continue
         if (kind == 'magic' and '物理' in name) or (kind in ('physical','d_b') and '魔法' in name):
             continue
@@ -175,6 +215,7 @@ def build_report(host, title, lines, equipment_notes=None, *, app_version="未�
     return dict(title=title, source=f"App {app_version} ｜ {region} ｜ {datetime.now().astimezone().strftime('%Y-%m-%d')}", timing=timing_rows, character=f"JOB：{field('JOB')}　Base Lv.{field('BaseLv')} / Job Lv.{field('JobLv')}",
                 skill=f'{host.skill_box.currentText()} Lv.{host.skill_LV_input.text()}', damage=damage, stats=stats,
                 equipment=equipment, bonuses=bonus_rows, groups=groups,
+                defense=defense, speed_rows=speed_rows, triggers=triggers, cast_formula=formula,
                 target_name=(getattr(host,'_monster_lookup_data',None) or {}).get('name') or '未指定怪物',
                 target_info=' · '.join(text(getattr(host,n)) for n in ('race_box','size_box','element_box','class_box')) + '　屬性等級：'+host.element_lv_input.text(),
                 target_left=target_left,target_right=target_right,
@@ -347,6 +388,25 @@ class _ReportPainter:
     def effect_lines(self, note, width, size=16):
         return self.item_lines(re.split(r'\r?\n|　{2,}', str(note)), width, size=size)
 
+    def trigger_rows(self, details, x, y, width):
+        groups = {}
+        for detail in details or ['無']:
+            label, sep, effects = detail.partition('】　')
+            groups.setdefault(label+'】' if sep else '', []).extend(
+                re.split(r'\r?\n|　{2,}', effects if sep else detail))
+        metrics = QFontMetricsF(self.font(17))
+        cursor = y
+        for index, (label, effects) in enumerate(groups.items()):
+            if index:
+                self.line(x, cursor+4, width)
+                cursor += 9
+            indent = math.ceil(metrics.horizontalAdvance(label+'　')) if label else 0
+            if label:
+                self.wrapped(label,x,cursor,indent,17,'#b5ee73')
+            for line in self.item_lines(effects,width-indent-1,size=17):
+                cursor += self.wrapped(line,x+indent,cursor,width-indent,17,'#b5ee73')
+        return cursor-y
+
     def equipment(self,x,y,w,equipment):
         cursor=y+47
         content_x=x+145
@@ -383,11 +443,16 @@ def render_report(report):
     special_items=report['special'].split(' · ')
     state_height=50+measure.pills(special_items,0,0,half-80)
     info_h=measure.wrapped(report['target_info'],0,0,half-40,17)
-    top_h=max(top_h,100+info_h+15+135+state_height+16)
+    defense_h = len(report['defense'])*25
+    speed_h=174
+    top_h=max(top_h,100+info_h+15+135+defense_h+state_height+16+gap+speed_h)
+    enemy_h=top_h-gap-speed_h
     buff_y=top_y+top_h+gap
     buff_items = report.get('buff_items', report['buffs'].split(' · '))
     buff_lines = measure.item_lines(buff_items, width-2*margin-216, separator=' · ', size=17)
     buff_h=max(48,sum(measure.wrapped(item,0,0,width-2*margin-216,17) for item in buff_lines)+24)
+    trigger_y = buff_y+buff_h
+    buff_h += max(48, measure.trigger_rows(report['triggers'],0,0,width-2*margin-216)+24)
     body_y=buff_y+buff_h+gap
     stats_h=244
     equipment_y=body_y+stats_h+gap
@@ -440,7 +505,7 @@ def render_report(report):
             if i==0 and len(damage)>1:
                 d.line(margin+24,cursor-5,half-48)
         tx=margin+half+gap
-        d.card(tx,top_y,half,top_h,'敵方資訊')
+        d.card(tx,top_y,half,enemy_h,'敵方資訊')
         d.gradient_text(report['target_name'],tx+24,top_y+51,half-48,32,True,height=42)
         info_y=top_y+100
         actual_info=info_h
@@ -456,15 +521,29 @@ def render_report(report):
         p.setPen(QPen(QColor('#365372'),1))
         p.drawLine(QPointF(tx+half/2,def_y+3),QPointF(tx+half/2,def_y+110))
         d.line(tx+24,def_y+122,half-48)
-        state_y=def_y+135
+        for index, detail in enumerate(report['defense']):
+            d.gradient_text(detail,tx+24,def_y+130+index*25,half-48,17,True,height=25)
+        state_y=def_y+135+defense_h
         d.card(tx+24,state_y,half-48,state_height,'敵方狀態',True)
         d.pills(special_items,tx+40,state_y+40,half-80)
+        speed_y=top_y+enemy_h+gap
+        d.card(tx,speed_y,half,speed_h,'詠唱與攻速')
+        d.gradient_text(report['cast_formula'],tx+24,speed_y+42,half-48,19,True,height=36)
+        d.line(tx+24,speed_y+78,half-48)
+        for idx,(label,value) in enumerate(report['speed_rows']):
+            x=tx+24+(idx%2)*(half-16)/2
+            y=speed_y+80+(idx//2)*29
+            d.text(label,x,y,120,16,'#b6d5ef',height=29)
+            d.gradient_text(value,x+112,y,half-48-(half-16)/2-112,16,True,height=29,align=Qt.AlignmentFlag.AlignRight)
         d.card(margin,buff_y,width-2*margin,buff_h)
         d.gradient_text('▍角色 Buff',margin+15,buff_y+10,170,21)
         p.setPen(QPen(QColor('#365372'),1));p.drawLine(QPointF(margin+177,buff_y+10),QPointF(margin+177,buff_y+buff_h-10))
         buff_cursor = buff_y+13
         for buff_line in buff_lines:
             buff_cursor += d.wrapped(buff_line,margin+198,buff_cursor,width-2*margin-216,17)
+        d.line(margin+14,trigger_y,width-2*margin-28)
+        d.gradient_text('▍觸發能力',margin+15,trigger_y+10,170,21)
+        d.trigger_rows(report['triggers'],margin+198,trigger_y+13,width-2*margin-216)
         sw=(left_w-gap)/2
         for i,(label,keys) in enumerate((('基本素質',('STR','AGI','VIT','INT','DEX','LUK')),('特性素質',('POW','STA','WIS','SPL','CON','CRT')))):
             sx=margin+i*(sw+gap)

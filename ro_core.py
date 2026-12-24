@@ -125,7 +125,10 @@ def read_attack_triggers(text):
             source = json.loads(line[9:-1]); calls = []; defined = set()
         elif calls is not None and _trigger_formula_line(line, defined): calls.append(line)
         elif calls is not None and line in ("PerfectDamage(1)", "SetIgnoreDEFClass(0)"): calls.append(line)
-        elif calls is not None and re.fullmatch(r"if GetRefineLevel\(GetLocation\(\)\) >= \d+ then|end", line): calls.append(line)
+        elif calls is not None and re.fullmatch(r"SetIgnoreDEFRace\([0-9]\)", line): calls.append(line)
+        elif calls is not None and re.fullmatch(
+                r"if GetRefineLevel\((?:GetLocation\(\)|\d+)\)(?:\s*\+\s*GetRefineLevel\(\d+\))* >= \d+ then|end", line):
+            calls.append(line)
         elif line == "end }," and calls is not None: rows.append((source, "\n".join(calls))); calls = None
     if not result or calls is not None or not all(result.values()): raise ValueError("攻擊觸發資料格式不完整")
     return result
@@ -151,9 +154,11 @@ def equipped_attack_triggers(rows, items, slots):
 def apply_attack_trigger_selection(slots, selected):
     for slot in slots:
         slot.attack_triggers.clear(); names = [slot.equip_name, *slot.cards]
+        slot.trigger_positions.clear()
         for (part, pos, name, source, *conditions), calls in selected.items():
             if part == slot.part_name and pos < len(names) and names[pos] == name and not missing_trigger_items(conditions[0] if conditions else described_trigger_groups(source), slots):
                 slot.attack_triggers.append((name, calls))
+                slot.trigger_positions.append(pos)
 
 # Compatibility names for callers that used the former standalone module.
 FILENAME = ATTACK_TRIGGER_FILENAME
@@ -2905,6 +2910,7 @@ class EquipmentSlotInput:
     cards: list[str] = field(default_factory=list)
     note: str = ""
     attack_triggers: list[tuple[str, str]] = field(default_factory=list)
+    trigger_positions: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -2953,6 +2959,7 @@ class EquipmentEffectResult:
     warnings: list[str] = field(default_factory=list)
     # Desktop 過渡期相容欄位；API 應優先使用 `effects`。
     legacy_effect_dict: dict[tuple[str, str], list[tuple[float | int, str]]] = field(default_factory=dict, repr=False)
+    trigger_effects: list[str] = field(default_factory=list)
 
 
 def normalize_effect_key(key: str) -> str:
@@ -3564,6 +3571,7 @@ def calculate_equipment_effects(
     context.used_skill_levels.clear()
     context.variables["_lua_warnings"] = []
 
+    trigger_effects = []
     # Evaluate the skill-tree note with its conditions before equipment queries.
     # Evaluating expressions here avoids registering skills inside false branches.
     for slot in request.slots:
@@ -3668,14 +3676,19 @@ def calculate_equipment_effects(
             )
             add_effect_lines(effect_dict, lines, f"{slot.part_name}：詞條")
 
-        for item_name, calls in slot.attack_triggers:
+        for index, (item_name, calls) in enumerate(slot.attack_triggers):
             lines = _parse_effect_block_for_equipment_calc(
                 calls, request, data, grade=slot.grade,
                 current_location_slot=slot.slot_id, context=context, dependencies=dependencies,
             )
             # Variable assignments explain the formula in the tooltip, but aren't bonuses.
-            bonuses = [line for line in lines if not line.startswith("📌")]
+            bonuses = [line for line in lines if not line.startswith(("📌", "✅", "❌"))]
             add_effect_lines(effect_dict, bonuses, f"觸發能力：{item_name}（{slot.part_name}）")
+            details = "　　".join(line.strip() for line in bonuses if line.strip())
+            if details:
+                pos = slot.trigger_positions[index] if index < len(slot.trigger_positions) else 0
+                location = f"{slot.part_name} 卡槽 {pos}" if pos else slot.part_name
+                trigger_effects.append(f"【{location}】　{details}")
 
     # 比照 Desktop，直接由名稱收集已裝備 ID（裝備 + 卡片）。
     equipped_ids: set[int] = set()
@@ -3803,6 +3816,7 @@ def calculate_equipment_effects(
         triggered_combo_ids=triggered_combo_ids,
         warnings=warnings,
         legacy_effect_dict=effect_dict,
+        trigger_effects=trigger_effects,
     )
 
 # === STAGE 5 裝備計算核心結束 ===
@@ -4992,6 +5006,24 @@ def _stage13_enchant_slot_default():
     }
 
 
+def enchant_route_label(body, table_id):
+    caution = _stage13_re.search(r'SetCaution\("([^"\\\n]+)', body)
+    return f"{caution.group(1).strip()}（表 {table_id}）" if caution else f"附魔表 {table_id}"
+
+
+def build_enchant_routes(parsed, resolve_target):
+    """保留所有路徑。專用表優先，同範圍沿用後表優先的順序。"""
+    routes = {}
+    for tid in sorted(reversed(parsed), key=lambda key: len(parsed[key]["target_items"])):
+        for raw in parsed[tid]["target_items"]:
+            target = resolve_target(raw)
+            if target is not None and target != "":
+                ids = routes.setdefault(target, [])
+                if tid not in ids:
+                    ids.append(tid)
+    return routes
+
+
 def parse_stage13_enchant_list(filename):
     """不依賴 Qt、且與目前 Desktop enchant.py 資料結構一致的 parser。"""
     if not _stage13_os.path.isfile(filename):
@@ -5009,6 +5041,7 @@ def parse_stage13_enchant_list(filename):
         table_id = int(tables[index])
         body = tables[index + 1]
         parsed[table_id] = {
+            "route_label": enchant_route_label(body, table_id),
             "slot_order": [],
             "target_items": [],
             "reset": None,
@@ -5027,7 +5060,7 @@ def parse_stage13_enchant_list(filename):
         )
         reset = _stage13_re.search(
             r"SetReset\((true|false)\s*,\s*(\d+)\s*,\s*(\d+)"
-            r"(?:\s*,\s*((?:\{.*?\})+))?",
+            r"(?:\s*,\s*((?:\{[^}]*\}\s*,?\s*)*))?",
             body,
             _stage13_re.DOTALL,
         )
@@ -5036,6 +5069,7 @@ def parse_stage13_enchant_list(filename):
             parsed[table_id]["reset"] = {
                 "enable": reset.group(1) == "true",
                 "reset_rate": int(reset.group(2)),
+                "zeny": int(reset.group(3)),
                 "enchant_rate": int(reset.group(3)),
                 "materials": [
                     (name, int(count))
@@ -5281,13 +5315,9 @@ def build_stage13_enchant_runtime(data_dir, parsed_items):
 
     itemdb = parse_stage13_itemdb_name_tbl(itemdb_path)
     parsed = parse_stage13_enchant_list(enchant_path)
-    target_map = {}
-    for table_id, table in parsed.items():
-        for raw_name in table.get("target_items", []) or []:
-            item_id = _stage13_item_id_from_raw(raw_name, itemdb, parsed_items)
-            if item_id is not None:
-                target_map[int(item_id)] = int(table_id)
-    runtime = {"itemdb": itemdb, "parsed": parsed, "target_map": target_map}
+    routes = build_enchant_routes(parsed, lambda raw: _stage13_item_id_from_raw(raw, itemdb, parsed_items))
+    target_map = {item_id: ids[0] for item_id, ids in routes.items()}
+    runtime = {"itemdb": itemdb, "parsed": parsed, "target_map": target_map, "routes": routes}
     _STAGE13_ENCHANT_RUNTIME_CACHE.clear()
     _STAGE13_ENCHANT_RUNTIME_CACHE[cache_key] = runtime
     return runtime
@@ -5316,11 +5346,13 @@ def search_stage13_enchant_targets(data_dir, parsed_items, query="", limit=100):
     return rows[: max(1, min(int(limit), 500))]
 
 
-def get_stage13_enchant_item(data_dir, parsed_items, item_id):
+def get_stage13_enchant_item(data_dir, parsed_items, item_id, table_id=None):
     runtime = build_stage13_enchant_runtime(data_dir, parsed_items)
     item_id = int(item_id)
-    table_id = runtime["target_map"].get(item_id)
+    routes = runtime["routes"].get(item_id, [])
     if table_id is None:
+        table_id = runtime["target_map"].get(item_id)
+    if table_id not in routes:
         return None
     table = runtime["parsed"].get(table_id, {})
     itemdb = runtime["itemdb"]
@@ -5373,6 +5405,7 @@ def get_stage13_enchant_item(data_dir, parsed_items, item_id):
         "display_name": str(info.get("name") or ""),
         "kr_name": str(info.get("kr_name") or ""),
         "table_id": int(table_id),
+        "routes": [{"table_id": tid, "label": runtime["parsed"][tid]["route_label"]} for tid in routes],
         "slot_order": [int(value) for value in slot_order],
         "slots": slots,
         "reset": reset,
@@ -5416,11 +5449,12 @@ def _stage13_pick_enchant_candidate(candidates, generator):
     return weighted[-1][0], roll, roll_range
 
 
-def roll_stage13_enchant(data_dir, parsed_items, item_id, slot_id, current_enchant="", seed=None):
+def roll_stage13_enchant(data_dir, parsed_items, item_id, slot_id, current_enchant="", seed=None, table_id=None):
     runtime = build_stage13_enchant_runtime(data_dir, parsed_items)
     item_id, slot_id = int(item_id), int(slot_id)
-    table_id = runtime["target_map"].get(item_id)
     if table_id is None:
+        table_id = runtime["target_map"].get(item_id)
+    if table_id not in runtime["routes"].get(item_id, []):
         raise ValueError(f"物品 {item_id} 沒有 EnchantList 資料")
     slot_info = runtime["parsed"].get(table_id, {}).get("slots", {}).get(slot_id)
     if not isinstance(slot_info, dict):

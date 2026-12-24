@@ -4,6 +4,7 @@ import os
 import re
 import html
 import random
+from ro_core import build_enchant_routes, enchant_route_label
 from PySide6.QtWidgets import (
     QApplication, QWidget, QListWidget, QTableWidget, QVBoxLayout, QHBoxLayout,
     QComboBox, QTableWidgetItem, QLabel, QTabWidget, QMessageBox, QPushButton,
@@ -96,6 +97,7 @@ def parse_enchant_list(filename):
         body = tables[i + 1]
 
         parsed[tid] = {
+            "route_label": enchant_route_label(body, tid),
             "slot_order": [],
             "target_items": [],
             "reset": None,
@@ -464,20 +466,15 @@ def resolve_enchant_target_name(key, item_data, itemdb):
     return key_text
 
 
+def equipment_routes(enchant_data, item_data, itemdb, require_content=True):
+    tables = {tid: table for tid, table in (enchant_data or {}).items()
+              if not require_content or enchant_table_has_content(table)}
+    return build_enchant_routes(tables, lambda raw: resolve_enchant_target_name(raw, item_data, itemdb))
+
+
 def build_enchant_target_map(enchant_data, item_data, itemdb, require_content=True):
-    """建立「顯示裝備名稱 → Enchant Table ID」映射。"""
-    target_map = {}
-
-    for table_id, table_data in (enchant_data or {}).items():
-        if require_content and not enchant_table_has_content(table_data):
-            continue
-
-        for raw_name in table_data.get("target_items", []):
-            display_name = resolve_enchant_target_name(raw_name, item_data, itemdb)
-            if display_name:
-                target_map[display_name] = table_id
-
-    return target_map
+    routes = equipment_routes(enchant_data, item_data, itemdb, require_content)
+    return {name: ids[0] for name, ids in routes.items()}
 
 
 # ============================================================
@@ -613,6 +610,11 @@ class EnchantUI(QWidget):
         self.apply_hint_label = QLabel()
         self.apply_hint_label.setWordWrap(True)
         right_box.addWidget(self.apply_hint_label)
+        self.route_combo = QComboBox()
+        self.route_combo.setAccessibleName("附魔路徑")
+        self.route_combo.hide()
+        self.route_combo.currentIndexChanged.connect(self._change_route)
+        right_box.addWidget(self.route_combo)
 
         random_row = QHBoxLayout()
         self.random_enchant_button = QPushButton("隨機/機率升階 附魔")
@@ -669,19 +671,15 @@ class EnchantUI(QWidget):
         # -----------------------------------------------------------
         # 建立：裝備名稱 → 所屬 Enchant Table 映射
         # -----------------------------------------------------------
-        self.all_target_items = build_enchant_target_map(
+        self.routes = equipment_routes(
             self.parsed,
             self.items,
             self.itemdb,
             require_content=True,
         )
 
-        # 顯示所有裝備
-        #self.full_item_list = sorted(self.all_target_items.keys())
-        self.full_item_list = sorted(
-        self.all_target_items.keys(),
-        key=lambda name: (self.all_target_items[name], name)
-    )
+        self.all_target_items = {name: ids[0] for name, ids in self.routes.items()}
+        self.full_item_list = sorted(self.routes, key=lambda name: (self.all_target_items[name], name))
         self.refresh_item_list("")
         self.adjust_left_list_width()
 
@@ -1391,14 +1389,30 @@ class EnchantUI(QWidget):
     # 選擇裝備
     # ==============================
     def select_equipment(self, equip_name: str):
-        if not equip_name:
+        ids = self.routes.get(equip_name, [])
+        self.route_combo.blockSignals(True)
+        self.route_combo.clear()
+        for tid in ids:
+            self.route_combo.addItem(self.parsed[tid].get("route_label", f"附魔表 {tid}"), tid)
+        self.route_combo.setCurrentIndex(self.route_combo.findData(self.all_target_items.get(equip_name)))
+        self.route_combo.blockSignals(False)
+        self.route_combo.setVisible(len(ids) > 1)
+        if not ids:
+            self.tabs.clear()
+            self.reset_materials_label.clear()
             return
+        self.load_all_slots_tabs(self.all_target_items[equip_name])
+        self._update_random_enchant_button_state()
 
-        tid = self.all_target_items.get(equip_name)
-        if tid is None:
-            return
-
+    def _change_route(self):
+        context = self._current_slot_context()
+        name = self.list_items.currentItem().text()
+        tid = self.route_combo.currentData()
+        self.all_target_items[name] = tid
+        QToolTip.hideText()
         self.load_all_slots_tabs(tid)
+        if context:
+            self.select_slot_by_id(context[2])
         self._update_random_enchant_button_state()
 
     # ==============================

@@ -345,7 +345,9 @@ UserAttackTriggers = {
   [5497] = { Name = "虎王娃娃帽子 [1]", Kind = "equipment",
     { Attack = "物理攻擊時", Transform = "虎王", ChancePct = nil, Seconds = nil,
       Source = "物理攻擊或受到物理攻擊時,以較低機率變身為虎王,變身期間每秒SP-5,可暫時得到猛獸的力量",
+      Requires = "",
       OnTrigger = function()
+        AddExtParam(0, 41, 25 * GetRefineLevel(GetLocation()))
       end },
   },
   [5567] = { Name = "光輝之怒 [1]", Kind = "equipment",
@@ -496,8 +498,21 @@ UserAttackTriggers = {
   },
   [15212] = { Name = "YSF01鋼鐵鎧甲 [1]", Kind = "equipment",
     { Attack = "物理攻擊時", Transform = "YSF01", ChancePct = nil, Seconds = 5,
-      Source = "物理攻擊時有機率5秒內變身為YSF01 變身時忽視所有種族(玩家除外)的物理防禦。",
+      Source = "搭配YSF01斗篷、YSF01重靴時,三件精煉值總和達39以上,物理攻擊時有機率5秒內變身為YSF01 變身時忽視所有種族(玩家除外)的物理防禦。",
+      Requires = "20856+22141",
       OnTrigger = function()
+        if GetRefineLevel(2) + GetRefineLevel(5) + GetRefineLevel(6) >= 39 then
+          SetIgnoreDEFRace(0)
+          SetIgnoreDEFRace(1)
+          SetIgnoreDEFRace(2)
+          SetIgnoreDEFRace(3)
+          SetIgnoreDEFRace(4)
+          SetIgnoreDEFRace(5)
+          SetIgnoreDEFRace(6)
+          SetIgnoreDEFRace(7)
+          SetIgnoreDEFRace(8)
+          SetIgnoreDEFRace(9)
+        end
       end },
   },
   [15430] = { Name = "狄安娜外套 [1]", Kind = "equipment",
@@ -1665,8 +1680,14 @@ UserAttackTriggers = {
   },
   [400152] = { Name = "貍貓變身樹葉-LT [1]", Kind = "equipment",
     { Attack = "物理攻擊時", Transform = "貍貓", ChancePct = nil, Seconds = 10,
-      Source = "物理攻擊時,有機率10秒變身為貍貓 變身為貍貓時,會觸發以下效果。",
+      Source = "物理攻擊時,有機率10秒變身為貍貓 變身為貍貓時,會觸發以下效果。 MATK+100、HIT+50。 精煉+7時,MATK再+50、HIT再+25。",
       OnTrigger = function()
+        AddExtParam(0, 200, 100)
+        AddExtParam(0, 49, 50)
+        if GetRefineLevel(GetLocation()) >= 7 then
+          AddExtParam(0, 200, 50)
+          AddExtParam(0, 49, 25)
+        end
       end },
   },
   [400153] = { Name = "修咖巴殷的黑貓耳朵-LT [1]", Kind = "equipment",
