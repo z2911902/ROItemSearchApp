@@ -1,6 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
 # 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
-Version = "v0.11.1-261222"
+Version = "v0.11.2-261225"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
