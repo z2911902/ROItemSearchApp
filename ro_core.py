@@ -4606,6 +4606,8 @@ def build_production_core_runtime(
 
     from rune_data import merge_rune_items
     parsed_items = merge_rune_items(parsed_items, data_path)
+    register_attack_trigger_cards(_runtime_read_text(data_path / ATTACK_TRIGGER_FILENAME, required=False),
+                                  parsed_items, equipment_data)
     parsed_items = resolve_name_conflicts(parsed_items, equipment_data)
     skill_entries = _runtime_load_python_variable(
         skill_entries_path,
