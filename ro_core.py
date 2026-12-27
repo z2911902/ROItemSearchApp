@@ -50,6 +50,7 @@ from typing import Any, Iterable
 
 # Slot policy is shared by Desktop and Web; edit data/equipment_slot_rules.json.
 from equipment_slot_rules import load_equipment_slot_rules
+from skill_buffs import BuffView, SkillBuffCatalog
 _SLOT_RULES = load_equipment_slot_rules()
 _HEAD_PARTS = frozenset(_SLOT_RULES["head_parts"])
 _ACCESSORY_PARTS = frozenset(_SLOT_RULES["accessory_parts"])
@@ -2960,6 +2961,8 @@ class EquipmentEffectResult:
     # Desktop 過渡期相容欄位；API 應優先使用 `effects`。
     legacy_effect_dict: dict[tuple[str, str], list[tuple[float | int, str]]] = field(default_factory=dict, repr=False)
     trigger_effects: list[str] = field(default_factory=list)
+    # 由本次計算一併回傳增益清單，桌面端不必再逐件判斷裝備及套裝條件。
+    buff_view: BuffView | None = None
 
 
 def normalize_effect_key(key: str) -> str:
@@ -3286,6 +3289,9 @@ class EquipmentCalculationData:
     # Populated on a request-local copy, never cached on the shared runtime data.
     item_name_index: dict[str, list[int]] | None = field(default=None, repr=False)
 
+    # 同一份遊戲資料共用技能對照表。未傳入時沿用原本的裝備與技能計算。
+    skill_buffs: SkillBuffCatalog | None = field(default=None, repr=False)
+
 
 def _iter_item_ids_by_name(
     parsed_items: dict[int, dict[str, Any]],
@@ -3581,6 +3587,9 @@ def calculate_equipment_effects(
                 current_location_slot=slot.slot_id, context=context, dependencies=dependencies,
             )
 
+    # 先保留技能樹解析後的等級。後續裝備及套裝也會透過 EnableSkill 寫入同一份資料，
+    # 若到最後才讀，會把裝備提供的技能誤當成角色已學技能。
+    learned_levels = dict(context.enabled_skill_levels)
     enabled_names = set(request.enabled_skill_names)
     selected_skills = []
     for skill_name, entry in data.skill_entries.items():
@@ -3749,6 +3758,29 @@ def calculate_equipment_effects(
 
             _add_combo_effect_lines_legacy(effect_dict, lines, source_label)
 
+    # ===== 使用指定技能後才生效的裝備加成 =====
+    # 等裝備及套裝都處理完，才能取得實際賦予的技能。預先解析裝備時不加入這些效果。
+    # 例如超級初學者石搭配披肩的 MHP +15% 已由套裝計算，此處只補救援天使的限時魔法增傷。
+    buff_view = None
+    if data.skill_buffs is not None:
+        buff_view, bonuses = data.skill_buffs.resolve(
+            _stage17_int(request.get_values.get(19)), item_slots, grade_map,
+            request.refine_inputs, learned_levels, context.enabled_skill_levels,
+            context.weapon_type_map.get(4, 0), data.parsed_items)
+        for bonus in bonuses:
+            # 同一條件若可由多個技能觸發，即使同時勾選，也只取第一個作為效果來源。
+            selected = next((n for n in bonus.names if n in enabled_names), None)
+            if not selected:
+                continue
+            lines = _parse_effect_block_for_equipment_calc(
+                bonus.block, request, data, grade=0, current_location_slot=None,
+                context=context, dependencies=dependencies)
+            # 黃金蟲卡已提供魔法免疫時，不重複列入相同狀態。
+            # 一般數值加成仍依各自來源累加，不能只因數值相同就刪除。
+            lines = [line for line in lines if line != "不受魔法效果影響"
+                     or (normalize_effect_key(line), "") not in effect_dict]
+            add_effect_lines(effect_dict, lines, f"技能：{selected}／{bonus.source}")
+
     deferred_skills = []
     _sync_equipment_stat_context(request, data, context, effect_dict)
     for skill_name, entry, block in selected_skills:
@@ -3817,6 +3849,7 @@ def calculate_equipment_effects(
         warnings=warnings,
         legacy_effect_dict=effect_dict,
         trigger_effects=trigger_effects,
+        buff_view=buff_view,
     )
 
 # === STAGE 5 裝備計算核心結束 ===
@@ -4642,6 +4675,7 @@ def build_production_core_runtime(
         parsed_items=parsed_items,
         equipment_data=equipment_data,
         skill_entries=skill_entries,
+        skill_buffs=SkillBuffCatalog(data_path, skill_entries, job_dict),
         skillbuff_text=skillbuff_text,
         skill_map=skill_map,
         unit_map=dict(CORE_STATIC_DEPENDENCY_VALUES.get("unit_map", {})),
@@ -12274,6 +12308,9 @@ def character_build_to_equipment_request(
         values.get("buff", ""),
         data.skill_entries,
     )
+    if data.skill_buffs is not None:
+        # 與桌面讀檔使用相同的勾選項目。即使舊配裝曾勾選，計算時仍會重新檢查裝備條件。
+        enabled_skill_names.extend(data.skill_buffs.restore(build.combat_state))
     return EquipmentEffectRequest(
         get_values=get_values,
         refine_inputs=refine_inputs,
