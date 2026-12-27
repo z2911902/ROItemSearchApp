@@ -7935,7 +7935,7 @@ class ItemSearchApp(QWidget):
         QTimer.singleShot(1700, clear_outline)
 
 
-    def apply_buff_to_skill_checkboxes(self, raw_buff):
+    def apply_buff_to_skill_checkboxes(self, raw_buff, combat_state=None):
         target_buff_ids = self._parse_buff_ids(raw_buff)
 
         matched_names = []
@@ -7964,6 +7964,9 @@ class ItemSearchApp(QWidget):
             used_exclusive_groups.update(groups)
 
         matched_set = set(matched_names)
+        # 舊存檔沿用 buff ID。裝備限定技能及沒有 buff ID 的項目另存於 combat_state。
+        # 讀檔時裝備可能還沒計算完，先還原勾選，等本次計算完成再檢查裝備條件。
+        matched_set.update(self._skill_buffs.restore(combat_state or {}))
 
         for name, checkbox in self.skill_checkboxes.items():
             checkbox.blockSignals(True)
@@ -12014,15 +12017,20 @@ class ItemSearchApp(QWidget):
         tab_widget.setTabText(tab_index, f"{base_title} ({checked_count})")
         tab_widget.tabBar().schedule_fit()
 
-    def filter_skill_list(self):
-        keyword = self.skill_search_bar.text().strip().lower()
-
-        for name, checkbox in self.skill_checkboxes.items():
-            if keyword in name.lower() or keyword in all_skill_entries[name]["type"].lower():
-                checkbox.show()
-            else:
-                checkbox.hide()
-
+    def filter_skill_list(self, *_):
+        # 搜尋只控制顯示，不改排序或勾選狀態。
+        # 以本次清單為範圍，避免清空搜尋欄時連未裝備的專屬技能也一併顯示。
+        view = getattr(self, "_buff_view", None)
+        if view is None:
+            return
+        keyword = self.skill_search_bar.text().strip().casefold()
+        visible = {name for name in (*view.priority, *view.others)
+                   if keyword in self.skill_checkboxes[name].text().casefold()}
+        for name, cb in self.skill_checkboxes.items():
+            cb.setVisible(name in visible)
+        # 分隔線兩側都有符合搜尋的項目時才顯示。
+        self._buff_separator.setVisible(not visible.isdisjoint(view.priority)
+                                        and not visible.isdisjoint(view.others))
 
     
     def normalize_effect_key(self, key: str) -> str:
@@ -12743,7 +12751,7 @@ class ItemSearchApp(QWidget):
             equipment_data=self.equipment_data,
             job_dict=job_dict,
             stat_name_sets=stat_name_sets,
-            skill_entries=all_skill_entries,
+            skill_entries=all_skill_entries, skill_buffs=self._skill_buffs,
             skillbuff_text=core_skillbuff_text,
             skill_map=skill_map,
             unit_map=unit_map,
@@ -13429,6 +13437,7 @@ class ItemSearchApp(QWidget):
             parsed_items=self.parsed_items, equipment_data=self.equipment_data,
             job_dict=job_dict, stat_name_sets=stat_name_sets,
             skill_entries=all_skill_entries, skillbuff_text=skillbuff_text,
+            skill_buffs=self._skill_buffs,
             skill_map=skill_map, unit_map=unit_map, size_map=size_map,
             effect_map=effect_map, custom_sort_orders=custom_sort_orders,
         )
@@ -13521,6 +13530,8 @@ class ItemSearchApp(QWidget):
                 context=core_context, dependencies=core_dependencies,
             )
         self.last_core_effect_result = core_result
+        # 畫面和效果解析使用同一次計算的裝備、卡片、精煉及階級，避免換裝後兩邊條件不同。
+        self.refresh_skill_list(core_result.buff_view)
         self._sync_core_precompute_context_to_desktop(core_context)
         # Core request 的 hide_physical / hide_magical 固定為 False，
         # 因此這裡拿到的是完整計算資料。
@@ -14164,8 +14175,8 @@ class ItemSearchApp(QWidget):
 
         self.clear_global_state()
         # ===== 依 JSON buff 自動勾選技能/料理 =====
-        if "buff" in saved_data:
-            self.apply_buff_to_skill_checkboxes(saved_data.get("buff"))
+        # 即使沒有舊版 buff 欄位也要套用，避免沿用上一份角色資料的勾選狀態。
+        self.apply_buff_to_skill_checkboxes(saved_data.get("buff", ""), build.combat_state)
 
         # 輸入空白並清空技能強制更新
         self.skill_filter_input.setText(" ")
@@ -14513,7 +14524,7 @@ class ItemSearchApp(QWidget):
             equipment_data=self.equipment_data,
             job_dict=job_dict,
             stat_name_sets=stat_name_sets,
-            skill_entries=all_skill_entries,
+            skill_entries=all_skill_entries, skill_buffs=self._skill_buffs,
             skillbuff_text=skillbuff_text,
             skill_map=skill_map,
             unit_map=unit_map,
@@ -14940,55 +14951,60 @@ class ItemSearchApp(QWidget):
 
     def rebuild_skill_tab(self):
         """
-        依照最新 all_skill_entries 重新生成技能/料理勾選區域
-        （完全保留你原本 UI 的格式與邏輯）
+        初始化或重新載入技能資料時，重建「增益技能／料理」的勾選框與互斥群組。
+        一般換裝、切換職業只需呼叫 refresh_skill_list 更新清單。
         """
+        from skill_buffs import SkillBuffCatalog
+        catalog = SkillBuffCatalog(os.path.join(get_app_base_dir(), "data"),
+                                   all_skill_entries, job_dict)
 
-        # 1️⃣ 清除舊的 checkbox
-        while self.skill_checkbox_layout.count():
-            item = self.skill_checkbox_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.setParent(None)
+        # 1. 先記錄原有勾選，再移除舊元件。未符合裝備條件的勾選框可能不在 layout 內。
+        old = getattr(self, "skill_checkboxes", {})
+        checked = {name for name, cb in old.items() if cb.isChecked()}
+        for cb in old.values():
+            self.skill_checkbox_layout.removeWidget(cb)
+            cb.hide()
+            cb.deleteLater()
 
-        self.skill_checkboxes.clear()
-        self.exclusive_groups.clear()
+        # 2. 清掉舊的排序結果和群組關聯，分隔線可重複使用。
+        self._skill_buffs = catalog
+        self._buff_view = None
+        self.skill_checkboxes = {}
+        self.exclusive_groups = {}
+        if not hasattr(self, "_buff_separator"):
+            line = QFrame(self.skill_checkbox_area)
+            line.setFrameShape(QFrame.HLine)
+            line.setFrameShadow(QFrame.Sunken)
+            self._buff_separator = line
 
-        # 2️⃣ 使用最新資料重建 UI
-        all_skill_entries = DataRegistry.loaded_data["skills"]
+        # 3. 既有技能共用原本的勾選框，例如「突破規矩」只列一次。
+        #    只有「救援天使」這類原清單沒有的技能才需要額外建立，是否顯示交由計算結果決定。
+        for name in (*all_skill_entries, *catalog.dynamic):
+            entry = all_skill_entries.get(name, {})
+            cb = QCheckBox(f"{entry.get('type', '技能')} {name}", self.skill_checkbox_area)
+            cb.hide()
+            cb.setChecked(name in checked)
+            self.skill_checkboxes[name] = cb
 
-        for name, data in all_skill_entries.items():
+            # 還原勾選後再接訊號，避免逐項觸發重算。
+            # 此處不呼叫 clear_global_state，以免清掉依已學技能等級計算攻速所需的資料。
+            cb.stateChanged.connect(self.trigger_total_effect_update)
+            cb.stateChanged.connect(self.update_skill_food_tab_checked_count)
 
-            checkbox = QCheckBox(f"{data['type']} {name}")
-            self.skill_checkboxes[name] = checkbox
-            self.skill_checkbox_layout.addWidget(checkbox)
+            # 同一項可屬於多個互斥群組，支援 "food_str,food_agi" 或群組清單。
+            groups = entry.get("exclusive") or ()
+            if isinstance(groups, str):
+                groups = [g.strip() for g in groups.split(",") if g.strip()]
+            for group in groups:
+                self.exclusive_groups.setdefault(group, []).append(cb)
+                cb.toggled.connect(lambda on, c=cb, g=group: self.handle_exclusive_toggle(c, g, on))
 
-            # 保留原本事件
-            #checkbox.stateChanged.connect(self.clear_global_state)#先移除 攻速可能被這邊清掉 依照學習的技能等級來給攻速的功能異常。
-            checkbox.stateChanged.connect(self.trigger_total_effect_update)
-            checkbox.stateChanged.connect(self.update_skill_food_tab_checked_count)
-
-
-            # exclusive 群組（支援多組，例如 "food_str,food_agi"）
-            if "exclusive" in data and data["exclusive"]:
-                raw = data["exclusive"]
-
-                # 允許：字串 "a,b,c" 或 list ["a","b","c"]
-                if isinstance(raw, str):
-                    groups = [g.strip() for g in raw.split(",") if g.strip()]
-                else:
-                    groups = [str(g).strip() for g in raw if str(g).strip()]
-
-                for group in groups:
-                    self.exclusive_groups.setdefault(group, []).append(checkbox)
-
-                    checkbox.toggled.connect(
-                        lambda checked, c=checkbox, g=group:
-                        self.handle_exclusive_toggle(c, g, checked)
-                    )
-
-        self.update_skill_food_tab_checked_count()
-        print("✓ Skill/料理區塊已根據最新資料重新生成")
+        # 4. 首次計算前先依職業排列，裝備限定項目等裝備資料就緒後再加入。
+        job = self.input_fields["JOB"].currentData()
+        initial, _ = catalog.resolve(job, {}, {}, {}, {}, {}, 0, {})
+        self.refresh_skill_list(initial)
+        if old:
+            self.trigger_total_effect_update()
 
     def reload_job_list(self):
         """
@@ -15011,63 +15027,52 @@ class ItemSearchApp(QWidget):
         print("✓ JOB 下拉選單已重新載入")
 
 
-    def refresh_skill_list(self):
-        # 搜尋字（只過濾，不排序）
-        query = ""
-        if hasattr(self, "skill_search_input"):
-            query = self.skill_search_input.text().strip().lower()
+    def refresh_skill_list(self, view=None):
+        # 切換分頁時，新角色的計算結果可能還沒回來。
+        # 此時只套用搜尋條件，避免用上一個角色的裝備清掉剛還原的勾選。
+        if view is None:
+            self.filter_skill_list()
+            return
 
-        # 目前職業 skill id
-        job_id = self.input_fields["JOB"].currentData()
-        skill_job_id = job_dict.get(job_id, {}).get("id")
+        # ===== 移除已不符合條件的裝備專屬增益 =====
+        # 既有技能仍可自行施放或由隊友提供，卸裝只移除額外效果，保留技能本身的勾選。
+        active = set(view.priority)
+        dropped = False
+        for name in self._skill_buffs.dynamic:
+            cb = self.skill_checkboxes[name]
+            if name not in active and cb.isChecked():
+                # 核心已排除這筆增益，畫面同步時不必再觸發一次計算。
+                previous = cb.blockSignals(True)
+                cb.setChecked(False)
+                cb.blockSignals(previous)
+                dropped = True
+        # 讀檔可能只改變勾選狀態，即使清單相同也要先完成上面的檢查。
+        if view == self._buff_view:
+            if dropped:
+                self.update_skill_food_tab_checked_count()
+            return
 
-        job_skills = []
-        other_skills = []
 
-        # ❗ 關鍵：完全依 all_skill_entries 原始順序走
-        for name, data in all_skill_entries.items():
-            # 搜尋過濾（不改順序）
-            if query:
-                hay = f"{data.get('type','')} {name}".lower()
-                if query not in hay:
-                    continue
+        # ===== 依核心回傳的順序排列，保留原有勾選框與訊號 =====
+        old = self._buff_view
+        self._buff_view = view
+        if old is None or (old.priority, old.others) != (view.priority, view.others):
+            layout = self.skill_checkbox_layout
+            while layout.count():
+                layout.takeAt(0)
+            # 已學、裝備提供及本職技能排在分隔線上方，其他技能與料理保留在下方。
+            for name in view.priority:
+                layout.addWidget(self.skill_checkboxes[name])
+            layout.addWidget(self._buff_separator)
+            for name in view.others:
+                layout.addWidget(self.skill_checkboxes[name])
 
-            ids = data.get("id", [])
-            if isinstance(ids, str):
-                ids = [ids]
-
-            if skill_job_id in ids:
-                job_skills.append(name)
-            else:
-                other_skills.append(name)
-
-        # 清空 layout（不刪 checkbox）
-        while self.skill_checkbox_layout.count():
-            item = self.skill_checkbox_layout.takeAt(0)
-            if item.widget():
-                item.widget().setParent(None)
-
-        # ===== 本職技能（原始順序）=====
-        for name in job_skills:
-            self.skill_checkbox_layout.addWidget(self.skill_checkboxes[name])
-
-        # ===== 分隔線 =====
-        if job_skills and other_skills:
-            line = QFrame()
-            line.setFrameShape(QFrame.HLine)
-            line.setFrameShadow(QFrame.Sunken)
-            line.setLineWidth(1)
-            line.setStyleSheet("""
-            QFrame {
-                margin-top: 6px;
-                margin-bottom: 6px;
-            }
-            """)
-            self.skill_checkbox_layout.addWidget(line)
-
-        # ===== 其他技能（原始順序）=====
-        for name in other_skills:
-            self.skill_checkbox_layout.addWidget(self.skill_checkboxes[name])
+        # 換裝前後可能是同一個技能，但提供效果的裝備不同，提示仍要更新或清除。
+        hints = dict(view.hints)
+        for name, cb in self.skill_checkboxes.items():
+            cb.setToolTip(hints.get(name, ""))
+        self.filter_skill_list()
+        self.update_skill_food_tab_checked_count()
 
 
     def do_update(self, version=None, *, force_all=False):
@@ -15890,7 +15895,8 @@ class ItemSearchApp(QWidget):
             refine_input.setPlaceholderText(tr("placeholder.refine"))
             refine_input.setMaximumWidth(40)
             refine_input.setText("0")
-            refine_input.editingFinished.connect(self.trigger_total_effect_update)
+            # 精煉值可能影響套裝門檻，輸入時就排程重算，不必等游標離開欄位。
+            refine_input.textChanged.connect(self.trigger_total_effect_update)
             equip_row_layout.addWidget(refine_input)
 
             # ▶️ 階級下拉
@@ -16076,6 +16082,8 @@ class ItemSearchApp(QWidget):
             equip_layout.addWidget(part_container)
 
             self.refine_inputs_ui[part_name] = part_ui
+            # 裝備、卡片及附魔共用原有的重算流程，也涵蓋直接清空欄位的情況。
+            equip_input.textChanged.connect(self.trigger_total_effect_update)
             equip_input.textChanged.connect(self._schedule_item_search)
             equip_input.textChanged.connect(
                 lambda text, p=part_name: self._update_enchant_button_for_part(p, text)
@@ -16090,6 +16098,7 @@ class ItemSearchApp(QWidget):
                 lambda _text, p=part_name: self._sync_open_lapine_upgrade_tool_context(p)
             )
             for card_input in card_inputs:
+                card_input.textChanged.connect(self.trigger_total_effect_update)
                 card_input.textChanged.connect(
                     lambda _text, p=part_name: self._sync_open_enchant_tool_context(p)
                 )
@@ -16146,32 +16155,7 @@ class ItemSearchApp(QWidget):
         self.skill_checkbox_layout = QVBoxLayout(self.skill_checkbox_area)
         self.skill_checkbox_layout.setAlignment(Qt.AlignTop)
 
-        self.skill_checkboxes = {}
-        self.exclusive_groups = {}   # { group_name: [checkbox1, checkbox2] }
-
-        for name, data in all_skill_entries.items():
-            checkbox = QCheckBox(f"{data['type']} {name}")
-            self.skill_checkboxes[name] = checkbox
-
-            #checkbox.stateChanged.connect(self.clear_global_state)
-            checkbox.stateChanged.connect(self.trigger_total_effect_update)
-            checkbox.stateChanged.connect(self.update_skill_food_tab_checked_count)
-
-            # 判斷此技能是否有 exclusive 群組
-            if "exclusive" in data:
-                group = data["exclusive"]
-                self.exclusive_groups.setdefault(group, []).append(checkbox)
-
-                # 連接 "可取消" 的互斥控制函數
-                checkbox.toggled.connect(
-                    lambda checked, c=checkbox, g=group: self.handle_exclusive_toggle(c, g, checked)
-                )
-
-
-        # ✅ 建完後，用排序/搜尋規則把 checkbox 加到 layout
-        self.refresh_skill_list()
-
-        self.input_fields["JOB"].currentIndexChanged.connect(self.refresh_skill_list)#註冊下拉職業清單依照職業排序
+        self.rebuild_skill_tab()
 
             
 
@@ -18241,6 +18225,9 @@ class ItemSearchApp(QWidget):
         build = CoreCharacterBuild.from_dict(data)
         self.last_character_build = build
         combat_state = self.collect_character_calculation_runtime()
+        # 沒有 buff ID 的項目另存，保留上方舊版 buff 字串的格式。
+        self._skill_buffs.save(
+            {name for name, cb in self.skill_checkboxes.items() if cb.isChecked()}, combat_state)
         selections = self._collect_project_triggers()
         if selections:
             combat_state["attack_trigger_selections"] = selections
