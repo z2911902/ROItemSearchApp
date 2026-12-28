@@ -15,6 +15,7 @@ from rrf_reader import RRFReader, RRFError
 from ro_core import (
     stage19_build_rrf_import_text as _core_stage19_build_rrf_import_text,
     stage19_build_rrf_desktop_json_from_dump_text as _core_stage19_build_rrf_desktop_json_from_dump_text,
+    stage19_rrf_equipment_options,
     stage19_rrf_parse_pet_and_ammo_from_text,
     stage19_rrf_apply_missing_hpsp,
 )
@@ -1177,18 +1178,10 @@ def extract_equip_chunk(filepath, json_data, get_itemname,
             elif slot_name == '2D01':
                 try:
                     enchant_json = []
-                    for i in range(4):
-                        id_idx = 6 + i * 5
-                        val_idx = 8 + i * 5
-                        if val_idx >= len(slot_bytes):
-                            break
-                        eid = int(slot_bytes[id_idx], 16)
-                        val = int(slot_bytes[val_idx], 16)
-                        if eid == 0 and val == 0:
-                            slot_content.append(f'  詞條{i+1}：無')
-                        else:
-                            desc, json_text = get_enchant_info(eid, val)
-                            slot_content.append(f'  詞條{i+1}：{desc}')
+                    for i, (eid, val) in enumerate(stage19_rrf_equipment_options(group_bytes), 1):
+                        desc, json_text = get_enchant_info(eid, val)
+                        slot_content.append(f'  詞條{i}：{desc}')
+                        if json_text:
                             enchant_json.append(json_text)
                     json_data[f"{group_name}_note"] = "\n".join(enchant_json)
                 except:

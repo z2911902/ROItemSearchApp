@@ -251,6 +251,8 @@ __marimo__/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+/data/equipment_scores.sqlite3-journal
+/data/equipment_damage_profiles.sqlite3-journal
 /backend/chat.env
 /rabbitmq.env
 /nas.env
@@ -273,4 +275,9 @@ __marimo__/
 /tests/*
 !/tests/test_attack_triggers.py
 /輔助py
+/tests
+!/tests/
+/tests/*
+!/tests/test_equipment_optimizer.py
+!/tests/test_equipment_damage_score.py
 /tests

@@ -35,7 +35,7 @@ Stage 3 為 Lua 裝備 parser 加入明確的 dependency container，並讓遷�
 from __future__ import annotations
 
 # 手動維護的共用核心版本；每次 ro_core.py 計算邏輯變更時都要遞增版本。
-RO_CORE_VERSION = "v0.22.14"
+RO_CORE_VERSION = "v0.22.17"
 
 from dataclasses import dataclass, field, replace
 import ast
@@ -62,6 +62,7 @@ ATTACK_TRIGGER_FILENAME = "USER_AttackTriggers.lua"
 class TriggerRows(dict):
     def __init__(self):
         super().__init__(); self.requirements = {}
+        self.conditions = {}
 def parse_trigger_groups(value):
     if value == "": return ()
     if not isinstance(value, str) or not re.fullmatch(r"[1-9]\d*(?:[+|][1-9]\d*)*", value):
@@ -119,6 +120,9 @@ def read_attack_triggers(text):
         line = line.strip()
         if match := re.match(r"\[(\d+)\] = \{ Name =", line):
             item_id = int(match[1]); rows = result[item_id] = []
+        elif rows is not None and (match := re.match(
+                r'\{ Attack = "([^"]*)", Transform = "([^"]*)", ChancePct = ([\d.]+|nil), Seconds = ([\d.]+|nil),', line)):
+            result.conditions[item_id, len(rows)] = match.groups()
         elif line.startswith("Requires = ") and rows is not None:
             result.requirements[item_id, len(rows)] = parse_trigger_groups(json.loads(line[11:-1]))
         elif line.startswith("Source = ") and rows is not None:
@@ -302,7 +306,14 @@ def iteminfo_card_target_part(part_name, equipped_item=None):
 
 def iteminfo_slot_error(item, part_name, field_type="裝備", *, strict=False, equipped_item=None):
     """Empty string means compatible; attachments without card metadata stay unchanged."""
-    name_error = iteminfo_name_slot_error(item.get("base_name") or item.get("name", ""), part_name, field_type)
+    name = item.get("base_name") or item.get("name", "")
+    # Enforce this when choosing a stone, without preventing older projects
+    # from loading so the user can replace their previous second stone.
+    if strict and _SLOT_RULES["enabled"] and part_name == "服飾斗篷" and field_type == "卡片2":
+        clean = re.sub(r"\^[0-9a-fA-F]{6}", "", str(name))
+        if not re.search(r"[（(]\s*雙重\s*[）)]", clean):
+            return "服飾披肩卡片 2 只能使用名稱標有「(雙重)」的服飾石。"
+    name_error = iteminfo_name_slot_error(name, part_name, field_type)
     if name_error is not None:
         return name_error
     if part_name in _SPECIAL_PARTS:
@@ -324,6 +335,8 @@ def iteminfo_slot_error(item, part_name, field_type="裝備", *, strict=False, e
         if is_card_field and policy.get("allow_missing_location", False):
             return ""
         return "無法從 iteminfo 辨識此道具的可用部位。"
+    if not is_card_field and part_name == "左手(盾牌)" and stage21_blocks_left_hand(item):
+        return "雙手武器只能裝備於右手，並會卸下左手裝備。"
     if not is_card_field and any(part_name == rule["part"] and rule["allowed_part"] in allowed
                                  for rule in _SLOT_RULES["equipment_location_overrides"]):
         return ""
@@ -332,6 +345,14 @@ def iteminfo_slot_error(item, part_name, field_type="裝備", *, strict=False, e
         action = "插卡" if is_card_field else "裝備"
         context = "（目前左手裝備為武器，需使用武器卡片）" if target_part != part_name else ""
         return f"此道具只能{action}於「{'、'.join(sorted(allowed))}」，不能套用至「{part_name}」{context}。"
+    if (is_card_field and kind == "card" and part_name in _ACCESSORY_PARTS
+            and allowed == {part_name} and equipped_item):
+        # Side-specific cards require that restriction on the item itself.
+        # A universal accessory does not become side-specific when worn.
+        body_kind, body_parts = iteminfo_restriction(equipped_item)
+        if body_kind != "equipment" or body_parts != allowed:
+            side = "右" if part_name == "飾品右" else "左"
+            return f"此卡片限定飾品（{side}），不能插入左右通用飾品。"
     return ""
 
 
@@ -1110,6 +1131,8 @@ def parse_lua_effects_with_variables(
 
         # 僅替換純數值變數；dict/list 等內部狀態不應塞回 eval 字串。
         for v in sorted(variables.keys(), key=lambda x: -len(x)):
+            if v not in expr:
+                continue
             value = variables[v]
             if isinstance(value, bool):
                 value = int(value)
@@ -1239,6 +1262,10 @@ def parse_lua_effects_with_variables(
         )
 
     def safe_eval_expr(expr, variables, get_values, refine_inputs, grade):
+        # Most effect arguments are integer literals. No expression parser is
+        # needed for this strict subset of the existing numeric grammar.
+        if isinstance(expr, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]{0,12})", expr):
+            return int(expr)
         normalized = normalize_lua_expr(expr, variables, get_values, refine_inputs)
         try:
             value = _eval_python_expr(normalized, variables)
@@ -3450,7 +3477,7 @@ def _apply_skillbuff_text_into_effect_dict(
             effect_dict.setdefault((key.strip(), unit), []).append((display_value, source))
 
 
-def validate_iteminfo_equipment_request(request, parsed_items):
+def validate_iteminfo_equipment_request(request, parsed_items, *, name_index=None):
     """Validate explicit iteminfo restrictions before stats, Lua or combos run.
 
     Legacy/custom entries with no location metadata keep their existing behavior.
@@ -3458,12 +3485,15 @@ def validate_iteminfo_equipment_request(request, parsed_items):
     """
     if request.ignore_slot_restrictions and _SLOT_RULES["bypass"]["force_calculation"]:
         return
-    by_name = defaultdict(list)
-    for item in parsed_items.values():
-        by_name[str(item.get("name", "")).strip()].append(item)
+    if name_index is None:
+        name_index = defaultdict(list)
+        for item_id, item in parsed_items.items():
+            name_index[str(item.get("name", "")).strip()].append(item_id)
+    def matching(name):
+        return (parsed_items[i] for i in name_index.get(str(name).strip(), ()))
     errors = []
     for slot in request.slots:
-        equipped_item = next(iter(by_name.get(str(slot.equip_name).strip(), ())), None)
+        equipped_item = next(matching(slot.equip_name), None)
         selections = [("裝備", slot.equip_name)]
         selections.extend((f"卡片{i + 1}", name) for i, name in enumerate(slot.cards))
         for field_type, name in selections:
@@ -3473,7 +3503,7 @@ def validate_iteminfo_equipment_request(request, parsed_items):
             if name_error:
                 errors.append(f"{slot.part_name}／{field_type}「{name}」：{name_error}")
                 continue
-            for item in by_name.get(str(name).strip(), ()):
+            for item in matching(name):
                 error = iteminfo_slot_error(item, slot.part_name, field_type, equipped_item=equipped_item)
                 if error:
                     errors.append(f"{slot.part_name}／{field_type}「{name}」：{error}")
@@ -3547,13 +3577,15 @@ def calculate_equipment_effects(
 
     # Equipment, cards and combos look up the same names repeatedly. Build once
     # per request, preserving duplicate-name IDs and their original order.
-    name_index = defaultdict(list)
-    for item_id, item in data.parsed_items.items():
-        name_index[item.get("name", "")].append(item_id)
-    data = replace(data, item_name_index=name_index)
+    if data.item_name_index is None:
+        name_index = defaultdict(list)
+        for item_id, item in data.parsed_items.items():
+            name_index[item.get("name", "")].append(item_id)
+        data = replace(data, item_name_index=name_index)
 
+    request = normalize_weapon_slots(request, data)
     if not (data.include_kro and _SLOT_RULES["bypass"]["kro"]):
-        validate_iteminfo_equipment_request(request, data.parsed_items)
+        validate_iteminfo_equipment_request(request, data.parsed_items, name_index=data.item_name_index)
 
     context = context or CalculationContext()
     dependencies = dependencies or CoreDependencies()
@@ -6639,12 +6671,21 @@ def _stage17_csv_rows(data_dir):
     return rows
 
 
-def stage17_get_skill_row(data_dir, skill_id):
-    target = str(_stage17_int(skill_id))
+@lru_cache(maxsize=4)
+def _stage17_skill_index(data_dir, mtime_ns, size):
+    """Index one file revision. Keep the first matching row as in the CSV lookup."""
+    index = {}
     for row in _stage17_csv_rows(data_dir):
-        if _stage17_text(row.get("ID")) == target:
-            return row
-    return None
+        index.setdefault(_stage17_text(row.get("ID")), row)
+    return index
+
+
+def stage17_get_skill_row(data_dir, skill_id):
+    directory = _stage17_os.path.abspath(data_dir)
+    stat = _stage17_os.stat(_stage17_os.path.join(directory, "skillneme.csv"))
+    index = _stage17_skill_index(directory, stat.st_mtime_ns, stat.st_size)
+    row = index.get(str(_stage17_int(skill_id)))
+    return dict(row) if row is not None else None
 
 
 def search_stage17_damage_skills(data_dir, job_dict, job_id=0, query="", limit=500):
@@ -7236,6 +7277,22 @@ def _stage17_effect_multiplier(effect_dict, category, index):
     return 0
 
 
+def stage17_raw_penetration(effects, race, target_class, *, magic):
+    """Target-specific totals before caps, so gear and set effects can stack."""
+    prefix = "MD_" if magic else "D_"
+    races = (race,) if race == 9999 else (race, 9999)
+    defense = _stage17_effect_multiplier(effects, prefix + "class_def", target_class)
+    resistance = 0
+    for index in races:
+        defense += _stage17_effect_multiplier(effects, prefix + "Race_def", index)
+        resistance += _stage17_effect_multiplier(effects, prefix + "Race_res", index)
+    return defense, resistance
+
+
+def stage17_cap_penetration(defense, resistance):
+    return min(defense, 100), min(resistance, 50)
+
+
 # === 核心去重階段 3：共用目標防禦係數 ===
 def stage17_calculate_target_defense_factors(
     *,
@@ -7255,7 +7312,7 @@ def stage17_calculate_target_defense_factors(
     此處刻意保留目前 Desktop 語意：
     - half_bypass_def 會讓 DEF 後倍率變成 1，並把 DEF 移到 DEF 前的固定扣除；
     - half_bypass_res 會強制物理 RES 無視達到 50% 上限；
-    - RES / MRES 無視上限為 50%；DEF / MDEF 無視在這裡不設上限。
+    - RES / MRES 無視上限為 50%，DEF / MDEF 無視上限為 100%。
     """
     target_race = _stage17_int(target_race)
     target_class = _stage17_int(target_class)
@@ -7267,31 +7324,12 @@ def stage17_calculate_target_defense_factors(
     target_mdef = _stage17_number(target_mdef, 0)
     target_mres = _stage17_number(target_mres, 0)
 
-    # 物理破防：種族 + 全種族 + 階級。
-    def_reduction = (
-        _stage17_effect_multiplier(effect_dict, "D_Race_def", target_race)
-        + _stage17_effect_multiplier(effect_dict, "D_Race_def", 9999)
-        + _stage17_effect_multiplier(effect_dict, "D_class_def", target_class)
-    )
-    # 魔法破防：種族 + 全種族 + 階級。
-    mdef_reduction = (
-        _stage17_effect_multiplier(effect_dict, "MD_Race_def", target_race)
-        + _stage17_effect_multiplier(effect_dict, "MD_Race_def", 9999)
-        + _stage17_effect_multiplier(effect_dict, "MD_class_def", target_class)
-    )
-    # RES：半無視 RES 時直接視為 50% 破抗；其餘取種族 + 全種族。
-    res_reduction = 50 if half_bypass_res == 1 else (
-        _stage17_effect_multiplier(effect_dict, "D_Race_res", target_race)
-        + _stage17_effect_multiplier(effect_dict, "D_Race_res", 9999)
-    )
-    # MRES：魔法種族抗性 + 全種族抗性。
-    mres_reduction = (
-        _stage17_effect_multiplier(effect_dict, "MD_Race_res", target_race)
-        + _stage17_effect_multiplier(effect_dict, "MD_Race_res", 9999)
-    )
-    # 原 Desktop 規則：RES / MRES 破抗上限 50%。
-    res_reduction = min(res_reduction, 50)
-    mres_reduction = min(mres_reduction, 50)
+    def_reduction, res_reduction = stage17_cap_penetration(
+        *stage17_raw_penetration(effect_dict, target_race, target_class, magic=False))
+    mdef_reduction, mres_reduction = stage17_cap_penetration(
+        *stage17_raw_penetration(effect_dict, target_race, target_class, magic=True))
+    if half_bypass_res == 1:
+        res_reduction = 50
 
     # 半無視 DEF：後 DEF 乘區直接視為 1，並把後 DEF 併入前 DEF 減算。
     def_multiplier = (
@@ -7700,7 +7738,7 @@ def stage17_calculate_effective_cri(
     return round((base_cri + equip_cri) * cri_multiplier - monster_luk * 0.2)
 
 
-def stage17_equipment_attack_elements(parsed_items, equipment_data, weapon_name="", projectile_name=""):
+def stage17_equipment_attack_elements(parsed_items, equipment_data, weapon_name="", projectile_name="", *, name_index=None):
     """Read element IDs from equipment metadata, preserving neutral (0).
 
     None means absent/unknown metadata; it must never be conflated with 0.
@@ -7710,7 +7748,7 @@ def stage17_equipment_attack_elements(parsed_items, equipment_data, weapon_name=
     def metadata(name, allowed_types):
         if not name:
             return None, ""
-        for item_id in _iter_item_ids_by_name(parsed_items, name):
+        for item_id in _iter_item_ids_by_name(parsed_items, name, name_index):
             block = (equipment_data or {}).get(item_id, (equipment_data or {}).get(str(item_id), ""))
             type_match = re.search(r'Type\s*=\s*["\'](\w+)["\']', str(block))
             stat_match = re.search(r'Stat\s*=\s*\{\s*([+-]?\d+)\s*[,}]', str(block))
@@ -7752,7 +7790,7 @@ def stage17_resolve_attack_element(skill_row, *, weapon_element=None,
     return weapon_element if weapon_element is not None else original
 
 
-def calculate_stage17_damage(*, request, data, context, effect_result, data_dir, damage):
+def calculate_stage17_damage(*, request, data, context, effect_result, data_dir, damage, record_debug=True):
     """拆分前 Desktop 傷害計算的 Qt-free 核心。
 
     計算順序仍依原本區塊：技能資料 → 武器/精煉 → PATK/SMATK → 武器基礎 ATK →
@@ -7928,7 +7966,8 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
         weapon_name = next((s.equip_name for s in request.slots if s.slot_id == 4), "")
         projectile_name = next((s.equip_name for s in request.slots if s.slot_id == 110), "")
         weapon_element, projectile_element, projectile_type = stage17_equipment_attack_elements(
-            data.parsed_items, data.equipment_data, weapon_name, projectile_name)
+            data.parsed_items, data.equipment_data, weapon_name, projectile_name,
+            name_index=data.item_name_index)
         attack_element = stage17_resolve_attack_element(row, weapon_element=weapon_element,
             projectile_element=projectile_element, projectile_type=projectile_type)
     else:
@@ -8470,7 +8509,7 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
     # weapon_back_max 等 Core 中間計算值塞進 raw。
     # Damage_view 必須用下列原始值自行重算，才能真正抓出 Core 公式錯誤。
     global _STAGE17_LAST_DEBUG_RAW
-    _STAGE17_LAST_DEBUG_RAW = {
+    debug_raw = {
         "raw": {
             "attack_type": attack_type,
             "base_lv": base_lv,
@@ -8531,6 +8570,8 @@ def calculate_stage17_damage(*, request, data, context, effect_result, data_dir,
         },
     }
 
+    if record_debug:
+        _STAGE17_LAST_DEBUG_RAW = debug_raw
     return {
         "coverage": "shared-desktop-standard-path",
         "display": {
@@ -10048,6 +10089,31 @@ def _stage19_rrf_bytes_to_int_le(values):
     return int("".join(reversed(values)), 16) if values else 0
 
 
+def stage19_rrf_equipment_options(group_bytes):
+    """Read active random options from one equipment record in the hex dump."""
+    import struct
+
+    raw = bytes.fromhex(" ".join(group_bytes))
+    pos = count = 0
+    # Follow field lengths since item IDs and cards can contain tag bytes.
+    # 0x12D has spare slots which may still contain old, nonzero options.
+    while pos + 6 <= len(raw):
+        tag, size = struct.unpack_from("<HI", raw, pos)
+        pos += 6
+        end = pos + size
+        if end > len(raw) or tag == 0x11A:
+            break
+        if tag == 0x12C and size == 4:
+            count = int.from_bytes(raw[pos:end], "little")
+        elif tag == 0x12D:
+            for index in range(min(count, size // 5)):
+                option_id, value = struct.unpack_from("<Hhx", raw, pos + index * 5)
+                if option_id:
+                    yield option_id, value
+            break
+        pos = end
+
+
 def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_json_map, chunk_name="EquippedItems", group_map=None):
     import re
     group_map = group_map or STAGE19_RRF_GROUP_NAME_MAP
@@ -10127,11 +10193,7 @@ def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_j
                     flat[part] = str(int(slot_bytes[6], 16))
                 elif slot_name == "2D01":
                     lua = []
-                    for index in range(4):
-                        id_index, value_index = 6 + index * 5, 8 + index * 5
-                        if value_index >= len(slot_bytes): break
-                        enchant_id, value = int(slot_bytes[id_index], 16), int(slot_bytes[value_index], 16)
-                        if enchant_id == 0 and value == 0: continue
+                    for enchant_id, value in stage19_rrf_equipment_options(group_bytes):
                         fmt = str((enchant_json_map or {}).get(enchant_id, "") or "")
                         if fmt: lua.append(fmt.replace("%d", str(value)))
                     flat[f"{part}_note"] = "\n".join(lua)
@@ -11110,6 +11172,37 @@ def stage21_extract_equipment_meta(block_text):
             else False
         ),
     }
+
+
+def stage21_blocks_left_hand(item, block=""):
+    """Use weapon metadata first, then the series for custom items without Stat."""
+    meta = stage21_extract_equipment_meta(block)
+    if meta["weapon_type"] is not None:
+        return meta["blocks_left_hand"]
+    text = "\n".join(_stage21_description_lines(item.get("description")))
+    text = re.sub(r"\^[0-9a-fA-F]{6}", "", text)
+    return bool(re.search(
+        r"(?:^|\s)(?:系列|계열)\s*[:：︰]?\s*(?:雙手|弓|拳刃|風魔|左輪手槍|來福槍|霰彈槍|散彈槍|"
+        r"格林|榴彈|手槍|步槍|機關槍|양손|활|카타르|풍마|리볼버|라이플|샷건|개틀링건|그레네이드런처|권총)", text))
+
+
+def normalize_weapon_slots(request, data):
+    """Drop an occupied offhand before any stat, trigger or combo is read."""
+    left = next((s for s in request.slots if s.part_name == "左手(盾牌)"), None)
+    if left is None:
+        return request
+    if not (left.equip_name or any(left.cards) or left.note or left.grade or left.attack_triggers
+            or request.refine_inputs.get(left.slot_id)):
+        return request
+    for slot in request.slots:
+        if slot.part_name not in ("右手(武器)", "左手(盾牌)") or not slot.equip_name:
+            continue
+        ids = _iter_item_ids_by_name(data.parsed_items, slot.equip_name, data.item_name_index)
+        if any(stage21_blocks_left_hand(data.parsed_items[i], data.equipment_data.get(i, "")) for i in ids):
+            empty = EquipmentSlotInput(left.part_name, left.slot_id, cards=[""] * len(left.cards))
+            return replace(request, slots=[empty if s is left else s for s in request.slots],
+                           refine_inputs={**request.refine_inputs, left.slot_id:0})
+    return request
 
 
 def stage21_build_equipment_item_summary(
@@ -12362,6 +12455,8 @@ def calculate_character_build(
     refine_parts=None,
     grade_index_maps=None,
     runtime_overrides=None,
+    attack_triggers=None,
+    record_debug=True,
 ):
     """完整、不依賴 Qt 的 CharacterBuild -> 裝備 / 狀態 / 傷害計算 facade。"""
     if not isinstance(runtime, CoreRuntimeBundle):
@@ -12379,7 +12474,14 @@ def calculate_character_build(
         refine_parts=refine_parts,
         grade_index_maps=grade_index_maps,
     )
+    normalized = normalize_weapon_slots(request, runtime.data)
+    if normalized is not request:
+        request = normalized
+        runtime_overrides["special"] = {**(runtime_overrides.get("special") or {}), "total_srl":0}
     request.ignore_slot_restrictions = bool((runtime_overrides or {}).get("ignore_slot_restrictions", False))
+    if attack_triggers:
+        # Only trusted desktop callers supply resolved, local trigger formulas.
+        apply_attack_trigger_selection(request.slots, attack_triggers)
     context = CalculationContext(variables={
         "target_element": _character_build_int(values.get("element", 0)),
         "target_race": _character_build_int(values.get("race", 0)),
@@ -12431,6 +12533,7 @@ def calculate_character_build(
                     effect_result=effect_result,
                     data_dir=runtime.data_dir,
                     damage=damage_payload,
+                    record_debug=record_debug,
                 )
             )
             warnings.extend(list(damage_result.warnings or []))
