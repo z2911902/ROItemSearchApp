@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QFont
+from confirmation_dialog import confirm_action
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -873,6 +874,7 @@ class LapineProbabilityEditor(QDialog):
         delete_button = QPushButton("刪除列")
         delete_button.clicked.connect(self.delete_selected_rows)
         clear_button = QPushButton("清空目前群組")
+        self.clear_button = clear_button
         clear_button.clicked.connect(self.clear_rows)
         tool_row.addWidget(add_button)
         tool_row.addWidget(duplicate_button)
@@ -891,6 +893,7 @@ class LapineProbabilityEditor(QDialog):
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self.save_and_accept)
+        self.save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
@@ -2239,14 +2242,12 @@ class LapineProbabilityEditor(QDialog):
         if context is None:
             return
         _key, group_name, table = context
-        answer = QMessageBox.question(
+        if not confirm_action(
             self,
             "清空目前群組",
             f"確定要清除群組「{group_name or '未命名'}」的所有附魔詞條嗎？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+            anchor=self.clear_button,
+        ):
             return
         table.setRowCount(0)
         self.add_row({"group": group_name}, table=table, group_name=group_name)
@@ -2331,17 +2332,15 @@ class LapineProbabilityEditor(QDialog):
             totals[str(row.get("group"))] += float(row.get("probability", 0.0) or 0.0)
         overflow = [f"{name}={format_probability_display(total)}%" for name, total in totals.items() if total > 100.0 + 1e-9]
         if overflow:
-            answer = QMessageBox.warning(
+            if not confirm_action(
                 self,
                 "組內機率超過 100%",
                 "以下群組的組內機率合計超過 100%："
                 + "、".join(overflow)
                 + "\n\n仍要儲存這份機率表嗎？\n"
                   "超過 100% 時，隨機附魔會依各列機率的相對比例作為權重抽選。",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
+                anchor=self.save_button,
+            ):
                 return
 
         missing_formats = sorted({

@@ -1,7 +1,7 @@
 ﻿"""多裝備比對模組。
 
 此模組只負責：
-- 多專案檔 / 目前設定 Snapshot 建立
+- 主程式清單 / 多專案檔 / 目前設定 Snapshot 建立
 - CharacterBuild -> Core 計算結果整理
 - 裝備、BUFF、詞條與差異顯示
 - 獨立比對視窗 UI
@@ -13,7 +13,7 @@
 # === CORE DEDUP PHASE 15: LEGACY CLEANUP ===
 
 # PHASE 13 JSON IMPORT HOTFIX
-import json
+import project_image
 
 import html
 import os
@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
+from confirmation_dialog import confirm_action
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -31,6 +32,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QLayout,
+    QScrollArea,
+    QStyledItemDelegate,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -415,6 +419,9 @@ class MultiCompareService:
         return runtime
 
     def _core_runtime_overrides(self, *, for_saved_build=False, build=None):
+        # 已保存戰鬥設定的分頁與檔案不需再讀取目前分頁的控制項。
+        if for_saved_build and getattr(build, "combat_state", None):
+            return {}
         collector = self._ctx("collect_character_calculation_runtime")
         raw = collector() if callable(collector) else {}
         raw = dict(raw or {})
@@ -439,10 +446,6 @@ class MultiCompareService:
                 special.pop(key, None)
             raw["special"] = special
 
-        if for_saved_build and getattr(build, "combat_state", None):
-            # Schema-v2 project files are self-contained.  Do not let the currently
-            # open Desktop's transient controls overwrite the saved combat state.
-            return {}
         if for_saved_build:
             # v0/v1 compatibility: these project files did not persist combat state,
             # so retain the historical fallback to current global/transient controls.
@@ -460,8 +463,16 @@ class MultiCompareService:
             build = CoreCharacterBuild.from_dict(build)
         overrides = dict(self._core_runtime_overrides(for_saved_build=for_saved_build, build=build) or {})
         overrides["ignore_slot_restrictions"] = self.force_calculation or self.kro_unrestricted()
+        if for_saved_build:
+            # 其他分頁及外部檔案不得沿用目前分頁的觸發能力。
+            saved = build.combat_state.get("attack_trigger_selections", [])
+            resolve = self._ctx("resolve_project_triggers")
+            triggers = resolve(saved) if saved and callable(resolve) else {}
+        else:
+            triggers = dict(getattr(self.main_window, "_active_attack_triggers", {}) or {})
         return core_calculate_character_build(
             build,
+            attack_triggers=triggers,
             runtime=self._core_build_runtime(),
             stat_fields=self._ctx("stat_fields", {}) or {},
             refine_parts=self._ctx("refine_parts", {}) or {},
@@ -492,6 +503,9 @@ class MultiCompareService:
         request = getattr(calculation, "equipment_request", None)
         enabled = list(getattr(request, "enabled_skill_names", []) or [])
         flat["BUFF / 技能、料理"] = "\n".join(str(name) for name in enabled)
+        triggered = getattr(getattr(calculation, "effect_result", None), "trigger_effects", None)
+        if triggered:
+            flat["觸發能力"] = "\n".join(triggered)
         return flat
 
     def _collect_compare_skill_from_core(self, build, calculation):
@@ -775,21 +789,45 @@ class MultiCompareService:
             "core_warnings": warnings,
         }
 
-    def create_current_compare_snapshot(self, name="目前設定"):
+    def create_current_compare_snapshot(self, name="目前設定", *, source="current"):
         """Calculate the current CharacterBuild directly in Core without recalculating MainWindow."""
         collect_build = getattr(self.main_window, "collect_character_build", None)
         if not callable(collect_build):
             raise RuntimeError("主程式缺少 Phase 8 collect_character_build()")
+        # 裝備剛變更時，主程式可能仍在等待延遲計算。先同步卡槽和套裝條件。
+        sync = getattr(self.main_window, "build_core_equipment_effect_request", None)
+        if callable(sync):
+            sync()
         build = collect_build()
         calculation = self._calculate_character_build_core(build, for_saved_build=False)
-        return self._build_compare_snapshot_from_core(name, build, calculation, source="current")
+        return self._build_compare_snapshot_from_core(name, build, calculation, source=source)
+
+    def workspace_projects(self):
+        collect = self._ctx("collect_compare_projects")
+        return collect() if callable(collect) else []
+
+    def create_workspace_compare_snapshot(self, project):
+        if project["active"]:
+            return self.create_current_compare_snapshot(project["name"], source=project["source"])
+        if project["data"] is None:
+            raise ValueError("分頁缺少角色配置")
+        build = CoreCharacterBuild.from_dict(project["data"])
+        if any(type(v) is int and k.endswith(("_equip", "_card1", "_card2", "_card3", "_card4"))
+               for k, v in build.values.items()):
+            data = self._core_build_runtime().data
+            build = build.resolve_ids(data.parsed_items, data.skill_map)
+        calculation = self._calculate_character_build_core(build, for_saved_build=True)
+        return self._build_compare_snapshot_from_core(
+            project["name"], build, calculation, source=project["source"])
 
 
     def create_json_compare_snapshot(self, file_path):
         """Project JSON -> CharacterBuild -> Core. MainWindow is never loaded or recalculated."""
-        with open(file_path, "r", encoding="utf-8-sig") as fh:
-            payload = json.load(fh)
+        payload = project_image.read_project(file_path)
         build = CoreCharacterBuild.from_dict(payload)
+        if build.source_version == 3:
+            data = self._core_build_runtime().data
+            build = build.resolve_ids(data.parsed_items, data.skill_map)
         calculation = self._calculate_character_build_core(build, for_saved_build=True)
         return self._build_compare_snapshot_from_core(Path(file_path).stem, build, calculation, source=file_path)
 
@@ -881,6 +919,18 @@ class DragCheckListWidget(QListWidget):
         super().mouseReleaseEvent(event)
 
 
+class TriggerEffectDelegate(QStyledItemDelegate):
+    """限制觸發能力對自動欄寬的影響，保留 Qt 依實際欄寬計算的換行高度。"""
+
+    MAX_WIDTH = 420
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        # QTableWidget 另加一個像素的格線。
+        size.setWidth(min(size.width(), self.MAX_WIDTH - 1))
+        return size
+
+
 class MultiCompareDialog(QDialog):
     """獨立的多裝備 / 多專案檔計算結果比對視窗。"""
 
@@ -891,6 +941,7 @@ class MultiCompareDialog(QDialog):
         self.service = service
         self.main_window = service.main_window
         self.current_snapshot = None
+        self.workspace_snapshots = {}
         self.json_snapshots = []
 
         # 計算結果自訂過濾：沒有勾選時顯示全部；有勾選時只顯示勾選項目。
@@ -924,12 +975,12 @@ class MultiCompareDialog(QDialog):
 
         self.update_current_button = QPushButton("更新目前設定")
         self.add_json_button = QPushButton("加入專案檔...")
-        self.remove_json_button = QPushButton("移除選擇")
+        self.remove_json_button = QPushButton("移除選取檔案")
         self.clear_json_button = QPushButton("清空專案檔")
         self.force_calculation_checkbox = QCheckBox("強制計算")
         self.force_calculation_checkbox.setChecked(self.service.force_calculation)
         self.force_calculation_checkbox.setEnabled(not self.service.kro_unrestricted())
-        self.force_calculation_checkbox.setToolTip("略過裝備及卡片部位限制，計算目前設定或加入的專案檔。")
+        self.force_calculation_checkbox.setToolTip("略過裝備及卡片部位限制，計算主程式清單或加入的專案檔。")
 
         self.show_current_checkbox = QCheckBox("顯示目前設定")
         # 主程式已有命名/已載入專案時才預設顯示「目前設定」；
@@ -975,6 +1026,40 @@ class MultiCompareDialog(QDialog):
         toolbar.addWidget(self.status_label)
         root.addWidget(self.toolbar_widget, 0, Qt.AlignTop)
 
+        self.workspace_row = QWidget()
+        workspace_layout = QHBoxLayout(self.workspace_row)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        self.workspace_label = QLabel("主程式清單")
+        workspace_layout.addWidget(self.workspace_label, 0, Qt.AlignTop)
+        self.workspace_buttons = {}
+        self.workspace_scroll = QScrollArea()
+        self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.workspace_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        strip = QWidget()
+        self.workspace_button_layout = QHBoxLayout(strip)
+        self.workspace_button_layout.setSizeConstraint(QLayout.SetMinAndMaxSize)
+        self.workspace_button_layout.setContentsMargins(0, 1, 0, 1)
+        self.workspace_button_layout.setSpacing(6)
+        self.workspace_button_layout.setAlignment(Qt.AlignLeft)
+        strip.setStyleSheet("""
+            QPushButton {
+                padding: 5px 12px; border-radius: 5px;
+                border: 1px solid palette(mid);
+                background: palette(button); color: palette(button-text);
+            }
+            QPushButton:hover { border-color: palette(highlight); }
+            QPushButton:checked {
+                background: palette(highlight); color: palette(highlighted-text);
+                border-color: palette(highlight);
+            }
+            QPushButton:focus { border: 1px dotted palette(window-text); }
+        """)
+        self.workspace_scroll.setWidget(strip)
+        workspace_layout.addWidget(self.workspace_scroll, 1)
+        self.workspace_row.hide()
+        root.addWidget(self.workspace_row)
+
         # 下方內容獨立成一個可伸縮區域。操作列不參與這裡的高度分配。
         self.compare_content_widget = QWidget()
         self.compare_content_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -1000,6 +1085,8 @@ class MultiCompareDialog(QDialog):
         self.equipment_table = QTableWidget()
         self.equipment_table.setAlternatingRowColors(True)
         self.equipment_table.setWordWrap(True)
+        self._trigger_delegate = TriggerEffectDelegate(self.equipment_table)
+        self._trigger_row = None
         # 上下兩張表都使用像素水平捲動，確保同步時欄位能精準對齊。
         self.equipment_table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.equipment_section_layout.addWidget(self.equipment_table, 1)
@@ -1254,6 +1341,8 @@ class MultiCompareDialog(QDialog):
         try:
             if target_table.columnWidth(logical_index) != new_size:
                 target_table.setColumnWidth(logical_index, new_size)
+            if self._trigger_row is not None:
+                self.equipment_table.resizeRowToContents(self._trigger_row)
         finally:
             self._syncing_compare_column_widths = False
 
@@ -1275,6 +1364,8 @@ class MultiCompareDialog(QDialog):
                 )
                 self.equipment_table.setColumnWidth(col, width)
                 self.result_table.setColumnWidth(col, width)
+            if self._trigger_row is not None:
+                self.equipment_table.resizeRowToContents(self._trigger_row)
         finally:
             self._syncing_compare_column_widths = False
 
@@ -1289,6 +1380,8 @@ class MultiCompareDialog(QDialog):
     def _refresh_compare_base_combo(self, snapshots):
         """同步可選基準清單，並盡量保留使用者原本選擇。"""
         previous_key = self.compare_base_combo.currentData()
+        if previous_key is None and self.current_snapshot is not None:
+            previous_key = self._snapshot_compare_key(self.current_snapshot)
 
         self.compare_base_combo.blockSignals(True)
         try:
@@ -1331,7 +1424,12 @@ class MultiCompareDialog(QDialog):
 
     def _all_snapshots(self):
         result = []
-        if self.show_current_checkbox.isChecked() and self.current_snapshot is not None:
+        for source in self.workspace_buttons:
+            snapshot = self.workspace_snapshots.get(source)
+            if snapshot is not None:
+                result.append(snapshot)
+        if (not self.workspace_buttons and self.show_current_checkbox.isChecked()
+                and self.current_snapshot is not None):
             result.append(self.current_snapshot)
         result.extend(self.json_snapshots)
         return result
@@ -1370,25 +1468,135 @@ class MultiCompareDialog(QDialog):
         except ValueError as exc:
             if self.service.force_calculation or "裝備部位不符" not in str(exc):
                 raise
-            message = QMessageBox(self)
-            message.setWindowTitle("多裝備比對：部位限制")
-            message.setIcon(QMessageBox.Warning)
-            message.setText(str(exc))
-            checkbox = QCheckBox("強制計算（略過裝備及卡片部位限制）", message)
-            message.setCheckBox(checkbox)
-            proceed = message.addButton("繼續計算", QMessageBox.AcceptRole)
-            message.addButton(QMessageBox.Cancel)
-            message.exec()
-            if message.clickedButton() != proceed or not checkbox.isChecked():
+            title = "多裝備比對：部位限制"
+            label = "強制計算（略過裝備及卡片部位限制）"
+            if self.force_calculation_checkbox.isVisible():
+                checkbox = QCheckBox(label)
+                accepted = confirm_action(self, title, str(exc), anchor=self.force_calculation_checkbox,
+                                          checkbox=checkbox, action="繼續計算")
+            else:
+                # Initial calculation can run before the comparison window is shown.
+                message = QMessageBox(self)
+                message.setWindowTitle(title)
+                message.setIcon(QMessageBox.Warning)
+                message.setText(str(exc))
+                checkbox = QCheckBox(label, message)
+                message.setCheckBox(checkbox)
+                proceed = message.addButton("繼續計算", QMessageBox.AcceptRole)
+                message.addButton(QMessageBox.Cancel)
+                message.exec()
+                accepted = message.clickedButton() == proceed
+            if not accepted or not checkbox.isChecked():
                 return None
             self.force_calculation_checkbox.setChecked(True)
             self.service.force_calculation = True
             return calculate()
 
+    def _workspace_selection_changed(self, source, selected):
+        if not selected:
+            removed = self.workspace_snapshots.pop(source, None)
+            if removed is self.current_snapshot:
+                self.current_snapshot = None
+        else:
+            # 使用者可能已在主畫面切換分頁，點選當下才讀取最新配置。
+            snapshot = None
+            error = None
+            try:
+                project = next((p for p in self.service.workspace_projects() if p["source"] == source), None)
+                if project is None:
+                    raise ValueError("分頁已關閉，請更新主程式清單。")
+                snapshot = self._calculate_with_force_retry(
+                    lambda: self.service.create_workspace_compare_snapshot(project))
+            except Exception as exc:
+                error = str(exc)
+            if snapshot is None:
+                self.workspace_buttons[source].setChecked(False)
+                if error:
+                    QMessageBox.warning(self, "分頁未加入比對", error)
+                return
+            self.workspace_snapshots[source] = snapshot
+            if project["active"]:
+                self.current_snapshot = snapshot
+        self._show_workspace_results()
+
+    def _show_workspace_results(self):
+        self.refresh_tables()
+        self.status_label.setText(f"已加入 {len(self.workspace_snapshots)}/{len(self.workspace_buttons)} 個分頁")
+
+    @staticmethod
+    def _set_project_button_name(button, name, active):
+        label = name + ("（目前）" if active else "")
+        button.setText(label.replace("&", "&&"))
+        button.setToolTip(f"{label}\n點一下加入比對，再點一下移除")
+
+    def rename_workspace_project(self, source, name, active):
+        """只同步顯示名稱，保留已計算的內容和比對基準。"""
+        button = self.workspace_buttons.get(source)
+        if button is None:
+            return
+        self._set_project_button_name(button, name, active)
+        if source in self.workspace_snapshots:
+            self.workspace_snapshots[source]["name"] = name
+            self.refresh_tables()
+
+    def _refresh_workspace_snapshots(self, projects):
+        # 只重算使用者已加入的分頁。
+        snapshots = {}
+        errors = {}
+        for project in projects:
+            source = project["source"]
+            if source not in self.workspace_snapshots:
+                continue
+            try:
+                snapshot = self._calculate_with_force_retry(
+                    lambda: self.service.create_workspace_compare_snapshot(project))
+                if snapshot is not None:
+                    snapshots[source] = snapshot
+            except Exception as exc:
+                errors[source] = str(exc)
+
+        self.workspace_snapshots = snapshots
+        self.current_snapshot = None
+        for button in self.workspace_buttons.values():
+            self.workspace_button_layout.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self.workspace_buttons.clear()
+        for project in projects:
+            source = project["source"]
+            if project["active"]:
+                self.current_snapshot = snapshots.get(source)
+            button = QPushButton()
+            self._set_project_button_name(button, project["name"], project["active"])
+            button.setCheckable(True)
+            button.setChecked(source in snapshots)
+            button.setAutoDefault(False)
+            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            button.clicked.connect(lambda checked, key=source: self._workspace_selection_changed(key, checked))
+            self.workspace_button_layout.addWidget(button)
+            # 更新已顯示的清單時，Qt 預設會延後顯示新按鈕，導致此時量到的高度為零。
+            button.show()
+            self.workspace_buttons[source] = button
+        self.workspace_button_layout.activate()
+        strip_height = self.workspace_button_layout.sizeHint().height()
+        self.workspace_label.setFixedHeight(strip_height)
+        self.workspace_scroll.setFixedHeight(strip_height + self.workspace_scroll.horizontalScrollBar().sizeHint().height())
+        self.workspace_row.show()
+        self.show_current_checkbox.hide()
+        self.update_current_button.setText("更新主程式清單")
+        self._show_workspace_results()
+        if errors:
+            details = "\n".join(f"{p['name']}：{errors[p['source']]}" for p in projects if p["source"] in errors)
+            QMessageBox.warning(self, "部分分頁未計算", details)
+
     def refresh_current_snapshot(self):
         try:
             self.status_label.setText("正在更新目前設定...")
             QApplication.processEvents()
+            projects = self.service.workspace_projects()
+            if projects:
+                self._refresh_workspace_snapshots(projects)
+                return
             snapshot = self._calculate_with_force_retry(
                 lambda: self.service.create_current_compare_snapshot("目前設定"))
             if snapshot is None:
@@ -1407,7 +1615,7 @@ class MultiCompareDialog(QDialog):
             self,
             "選擇要比較的專案檔",
             default_dir,
-            "專案檔 (*.json)",
+            "專案檔 (*.json *.png)",
         )
         if not paths:
             return
@@ -1764,7 +1972,11 @@ class MultiCompareDialog(QDialog):
     def refresh_tables(self):
         snapshots = self._all_snapshots()
         self._refresh_compare_base_combo(snapshots)
+        if self._trigger_row is not None:
+            self.equipment_table.setItemDelegateForRow(self._trigger_row, None)
+            self._trigger_row = None
         if not snapshots:
+            self.equipment_title_label.setText("裝備差異（可選擇比對基準）")
             self.result_title_label.setText("計算結果（可選擇比對基準）")
             self._result_filter_available_keys = []
             if self._result_filter_dialog is not None:
@@ -1810,6 +2022,9 @@ class MultiCompareDialog(QDialog):
         self._setup_table(self.equipment_table, snapshots, len(visible_keys))
 
         for row, key in enumerate(visible_keys):
+            if key == "觸發能力":
+                self._trigger_row = row
+                self.equipment_table.setItemDelegateForRow(row, self._trigger_delegate)
             label_item = QTableWidgetItem(key)
             label_item.setFlags(label_item.flags() & ~Qt.ItemIsEditable)
             self.equipment_table.setItem(row, 0, label_item)
@@ -2247,7 +2462,9 @@ def open_multi_compare_window(main_window, context=None):
         dialog.destroyed.connect(_clear_dialog_ref)
     else:
         dialog.service.update_context(context)
-        dialog.sync_show_current_from_main_window()
+        dialog.refresh_current_snapshot()
+        if not dialog.workspace_buttons:
+            dialog.sync_show_current_from_main_window()
 
     dialog.show()
     dialog.raise_()

@@ -50,6 +50,7 @@ from typing import Any, Iterable
 
 # Slot policy is shared by Desktop and Web; edit data/equipment_slot_rules.json.
 from equipment_slot_rules import load_equipment_slot_rules
+from skill_buffs import BuffView, SkillBuffCatalog
 _SLOT_RULES = load_equipment_slot_rules()
 _HEAD_PARTS = frozenset(_SLOT_RULES["head_parts"])
 _ACCESSORY_PARTS = frozenset(_SLOT_RULES["accessory_parts"])
@@ -2987,6 +2988,9 @@ class EquipmentEffectResult:
     # Desktop 過渡期相容欄位；API 應優先使用 `effects`。
     legacy_effect_dict: dict[tuple[str, str], list[tuple[float | int, str]]] = field(default_factory=dict, repr=False)
     trigger_effects: list[str] = field(default_factory=list)
+    # 由本次計算一併回傳增益清單，桌面端不必再逐件判斷裝備及套裝條件。
+    buff_view: BuffView | None = None
+    passive_trigger_effects: list[str] = field(default_factory=list)
 
 
 def normalize_effect_key(key: str) -> str:
@@ -3313,6 +3317,9 @@ class EquipmentCalculationData:
     # Populated on a request-local copy, never cached on the shared runtime data.
     item_name_index: dict[str, list[int]] | None = field(default=None, repr=False)
 
+    # 同一份遊戲資料共用技能對照表。未傳入時沿用原本的裝備與技能計算。
+    skill_buffs: SkillBuffCatalog | None = field(default=None, repr=False)
+
 
 def _iter_item_ids_by_name(
     parsed_items: dict[int, dict[str, Any]],
@@ -3613,6 +3620,9 @@ def calculate_equipment_effects(
                 current_location_slot=slot.slot_id, context=context, dependencies=dependencies,
             )
 
+    # 先保留技能樹解析後的等級。後續裝備及套裝也會透過 EnableSkill 寫入同一份資料，
+    # 若到最後才讀，會把裝備提供的技能誤當成角色已學技能。
+    learned_levels = dict(context.enabled_skill_levels)
     enabled_names = set(request.enabled_skill_names)
     selected_skills = []
     for skill_name, entry in data.skill_entries.items():
@@ -3781,6 +3791,34 @@ def calculate_equipment_effects(
 
             _add_combo_effect_lines_legacy(effect_dict, lines, source_label)
 
+    # ===== 使用指定技能後才生效的裝備加成 =====
+    # 等裝備及套裝都處理完，才能取得實際賦予的技能。預先解析裝備時不加入這些效果。
+    # 例如超級初學者石搭配披肩的 MHP +15% 已由套裝計算，此處只補救援天使的限時魔法增傷。
+    buff_view = None
+    passive_trigger_effects = []
+    if data.skill_buffs is not None:
+        buff_view, bonuses = data.skill_buffs.resolve(
+            _stage17_int(request.get_values.get(19)), item_slots, grade_map,
+            request.refine_inputs, learned_levels, context.enabled_skill_levels,
+            context.weapon_type_map.get(4, 0), data.parsed_items)
+        for bonus in bonuses:
+            # 同一條件若可由多個技能觸發，即使同時勾選，也只取第一個作為效果來源。
+            selected = next((n for n in bonus.names if n in enabled_names), None)
+            if not selected:
+                continue
+            lines = _parse_effect_block_for_equipment_calc(
+                bonus.block, request, data, grade=0, current_location_slot=None,
+                context=context, dependencies=dependencies)
+            # 黃金蟲卡已提供魔法免疫時，不重複列入相同狀態。
+            # 一般數值加成仍依各自來源累加，不能只因數值相同就刪除。
+            lines = [line for line in lines if line != "不受魔法效果影響"
+                     or (normalize_effect_key(line), "") not in effect_dict]
+            add_effect_lines(effect_dict, lines, bonus.effect_source(selected))
+            details = "、".join(line.strip() for line in lines
+                               if line.strip() and not line.startswith(("📌", "✅", "❌")))
+            if details:
+                passive_trigger_effects.append(f"【{selected}】{bonus.source}\n{details}")
+
     deferred_skills = []
     _sync_equipment_stat_context(request, data, context, effect_dict)
     for skill_name, entry, block in selected_skills:
@@ -3849,6 +3887,8 @@ def calculate_equipment_effects(
         warnings=warnings,
         legacy_effect_dict=effect_dict,
         trigger_effects=trigger_effects,
+        buff_view=buff_view,
+        passive_trigger_effects=passive_trigger_effects,
     )
 
 # === STAGE 5 裝備計算核心結束 ===
@@ -4674,6 +4714,7 @@ def build_production_core_runtime(
         parsed_items=parsed_items,
         equipment_data=equipment_data,
         skill_entries=skill_entries,
+        skill_buffs=SkillBuffCatalog(data_path, skill_entries, job_dict),
         skillbuff_text=skillbuff_text,
         skill_map=skill_map,
         unit_map=dict(CORE_STATIC_DEPENDENCY_VALUES.get("unit_map", {})),
@@ -10114,7 +10155,7 @@ def stage19_rrf_equipment_options(group_bytes):
         pos = end
 
 
-def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_json_map, chunk_name="EquippedItems", group_map=None):
+def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_json_map, chunk_name="EquippedItems", group_map=None, *, use_ids=False):
     import re
     group_map = group_map or STAGE19_RRF_GROUP_NAME_MAP
     flat, warnings = {}, []
@@ -10184,11 +10225,11 @@ def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_j
                 if slot_name == "2201":
                     ids = [_stage19_rrf_bytes_to_int_le(slot_bytes[6:9]), _stage19_rrf_bytes_to_int_le(slot_bytes[10:13]), _stage19_rrf_bytes_to_int_le(slot_bytes[14:17]), _stage19_rrf_bytes_to_int_le(slot_bytes[18:21])]
                     for index, card_id in enumerate(ids, 1):
-                        flat[f"{part}_card{index}"] = item_name(card_id) if card_id else ""
+                        flat[f"{part}_card{index}"] = (card_id if use_ids else item_name(card_id)) if card_id else ""
                 elif slot_name == "2301":
                     equip_id = _stage19_rrf_bytes_to_int_le(slot_bytes[6:9])
                     equip_name = item_name(equip_id) if equip_id else ""
-                    flat[f"{part}_equip"] = equip_name
+                    flat[f"{part}_equip"] = equip_id if use_ids and equip_id else equip_name
                 elif slot_name == "2701":
                     flat[part] = str(int(slot_bytes[6], 16))
                 elif slot_name == "2D01":
@@ -10214,7 +10255,7 @@ def stage19_rrf_parse_equipment_chunk_from_text(content, parsed_items, enchant_j
     return {"fields": flat, "warnings": warnings}
 
 
-def stage19_rrf_parse_pet_and_ammo_from_text(content, parsed_items, data_dir=None):
+def stage19_rrf_parse_pet_and_ammo_from_text(content, parsed_items, data_dir=None, *, use_ids=False):
     """Read initial pet state and equipped ammunition, shared by Desktop/Web.
 
     Inventory records are length-prefixed TLVs: marker bytes may also occur
@@ -10272,7 +10313,7 @@ def stage19_rrf_parse_pet_and_ammo_from_text(content, parsed_items, data_dir=Non
             if arrow_index is not None and arrow_index > 0 and inventory_index == arrow_index and item_id:
                 ammo.append(item_id)
         if len(ammo) == 1:
-            fields["投擲物品_equip"] = item_name(ammo[0])
+            fields["投擲物品_equip"] = ammo[0] if use_ids else item_name(ammo[0])
         elif ammo:
             warnings.append("背包索引重複，無法唯一對應目前裝備的投擲物品。")
         elif arrow_index is not None and arrow_index > 0:
@@ -10434,7 +10475,7 @@ def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_
     output["JobLv"] = str(session.get("JobLevel", ""))
     raw_job_id = session.get("Job")
     main_job_id, job_info = stage19_find_job_entry(job_dict, job_id=raw_job_id)
-    output["JOB"] = str(job_info.get("name") or "") if job_info else ""
+    output["JOB"] = main_job_id if job_info else ""
     for source, target in (("Str", "STR"), ("Agi", "AGI"), ("Vit", "VIT"), ("Int", "INT"), ("Dex", "DEX"), ("Luk", "LUK"), ("POW", "POW"), ("STA", "STA"), ("WIS", "WIS"), ("SPL", "SPL"), ("CON", "CON"), ("CRT", "CRT")):
         if source in session:
             output[target] = str(session[source])
@@ -10443,17 +10484,17 @@ def stage19_build_rrf_desktop_json_from_dump_text(replay_text, data_dir, parsed_
     output["buff"] = ",".join(str(value) for value in efst)
     enchant_map = stage19_rrf_load_enchant_json_map(data_dir)
     for chunk_name, group_map in (("EquippedItems", STAGE19_RRF_GROUP_NAME_MAP), ("EquippedShadowItems", STAGE19_RRF_SHADOW_GROUP_NAME_MAP)):
-        parsed = stage19_rrf_parse_equipment_chunk_from_text(replay_text, parsed_items, enchant_map, chunk_name, group_map)
+        parsed = stage19_rrf_parse_equipment_chunk_from_text(replay_text, parsed_items, enchant_map, chunk_name, group_map, use_ids=True)
         output.update(parsed["fields"])
         warnings.extend(parsed["warnings"])
 
-    pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, parsed_items, data_dir)
+    pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, parsed_items, data_dir, use_ids=True)
     output.update(pet_and_ammo["fields"])
     warnings.extend(pet_and_ammo["warnings"])
     warnings.extend(stage19_rrf_apply_missing_hpsp(output, replay_text, data_dir, main_job_id, runtime=runtime))
 
     return {
-        "desktop_json": output,
+        "desktop_json": BuildStorage(parsed_items, job_dict, {}).encode(output),
         "meta": {
             "character_name": str(session.get("Charactername") or ""),
             "job_id": raw_job_id,
@@ -11985,7 +12026,142 @@ CHARACTER_BUILD_META_KEY = "_roitemsearch_build"
 CHARACTER_BUILD_COMBAT_KEY = "_roitemsearch_combat"
 
 
-@dataclass
+# CharacterBuild v3 is the on-disk format. Keep the flat v2 calculation API.
+BUILD_SLOTS = {
+    **STAGE21_9_FUNCTION_MAPS["equip_sitetype"],
+    41: "服飾頭上", 42: "服飾頭中", 43: "服飾頭下", 44: "服飾斗篷",
+    100: "符文石碑", 101: "寵物蛋", 102: "技能", 110: "投擲物品",
+}
+BUILD_SLOT_IDS = {name: key for key, name in BUILD_SLOTS.items()}
+BUILD_FIELDS = {"refine": "", "grade": "_階級", "equip": "_equip", "note": "_note",
+                **{f"card{i}": f"_card{i}" for i in range(1, 5)}}
+PET_GRADES = ("非常陌生", "稍微陌生", "普通", "稍微親密", "非常親密")
+
+
+def _unique_ids(rows):
+    index = {}
+    for key, name in rows:
+        if name and str(key).isdigit():
+            index[name] = int(key) if name not in index else None
+    return index
+
+
+def _item_text(value, items):
+    if type(value) is int:
+        return (items or {}).get(value, {}).get("name") or str(value)
+    return str(value or "")
+
+
+def _trigger_slots(state, mapping):
+    if isinstance(state.get("attack_trigger_selections"), list):
+        state["attack_trigger_selections"] = [
+            {**row, "part": mapping.get(row["part"], row["part"])}
+            if isinstance(row, dict) and isinstance(row.get("part"), (int, str)) else row
+            for row in state["attack_trigger_selections"]
+        ]
+
+
+class BuildStorage:
+    """Resolve names once per save, including all workspace history entries."""
+
+    def __init__(self, items, jobs, skills):
+        self.items = _unique_ids((i, row.get("name")) for i, row in items.items())
+        self.jobs = _unique_ids((i, row.get("name")) for i, row in jobs.items())
+        self.skills = _unique_ids(skills.items())
+
+    def item_id(self, value):
+        if isinstance(value, str) and value.isdecimal():
+            return int(value)
+        return self.items.get(value) or value
+
+    def preset(self, part, data):
+        return {**data, "slot_id": BUILD_SLOT_IDS[part], "equip": self.item_id(data["equip"]),
+                "cards": [self.item_id(card) for card in data["cards"]],
+                "grade": self.grade(part, data["grade"])}
+
+    @staticmethod
+    def grade(part, value):
+        if part == "寵物蛋" and value in PET_GRADES:
+            return PET_GRADES.index(value)
+        return value
+
+    def encode(self, payload):
+        if (payload.get(CHARACTER_BUILD_META_KEY) or {}).get("version") == 3:
+            payload = CharacterBuild.from_dict(payload).to_dict()
+        data = dict(payload)
+        state = dict(data.get(CHARACTER_BUILD_COMBAT_KEY) or {})
+        data[CHARACTER_BUILD_META_KEY] = {"schema": CHARACTER_BUILD_SCHEMA, "version": 3}
+        data[CHARACTER_BUILD_COMBAT_KEY] = state
+        _trigger_slots(state, BUILD_SLOT_IDS)
+        skill = state.get("skill_id") or data.get("skill_id") or self.skills.get(data.get("skill_name"))
+        if str(skill).isdecimal():
+            state["skill_id"] = int(skill)
+            data.pop("skill_name", None)
+            data.pop("skill_id", None)
+        elif not data.get("skill_name"):
+            data.pop("skill_name", None)
+        if "JOB" in data:
+            job = data["JOB"]
+            if str(job).isdecimal():
+                data["JOB"] = int(job)
+            elif self.jobs.get(job) is not None:
+                data["JOB"] = self.jobs[job]
+        for i in (263, 264):
+            key = STAGE21_9_FUNCTION_MAPS["stat_fields"][i]
+            if key in data:
+                data[str(i)] = data.pop(key)
+        slots = {}
+        for slot, part in BUILD_SLOTS.items():
+            fields = {}
+            for field, suffix in BUILD_FIELDS.items():
+                if part + suffix not in data:
+                    continue
+                value = data.pop(part + suffix)
+                if field == "equip" or field.startswith("card"):
+                    value = self.item_id(value)
+                elif field == "grade":
+                    value = self.grade(part, value)
+                fields[field] = value
+            if fields:
+                slots[str(slot)] = fields
+        data["slots"] = slots
+        return data
+
+
+def read_build_preset(part, data, items):
+    if not isinstance(data, dict) or not isinstance(data.get("cards", []), list):
+        raise ValueError("無效的部位預設")
+    if data.get("slot_id", BUILD_SLOT_IDS[part]) != BUILD_SLOT_IDS[part]:
+        raise ValueError("預設部位不符")
+    cards = data.get("cards", [])
+    grade = data.get("grade", "N")
+    if part == "寵物蛋" and type(grade) is int and 0 <= grade < len(PET_GRADES):
+        grade = PET_GRADES[grade]
+    return {**data, "equip": _item_text(data.get("equip"), items), "grade": str(grade),
+            "refine": str(data.get("refine", "0")), "note": str(data.get("note") or ""),
+            "cards": [_item_text(c, items) for c in (cards + [""] * 4)[:4]]}
+
+
+def _expand_build_slots(values, state):
+    slots = values.pop("slots", None)
+    if not isinstance(slots, dict):
+        raise ValueError("CharacterBuild v3 缺少 slots")
+    for key, fields in slots.items():
+        part = BUILD_SLOTS.get(int(key))
+        if not part or not isinstance(fields, dict):
+            raise ValueError(f"無效的裝備部位 {key}")
+        for field, suffix in BUILD_FIELDS.items():
+            if field in fields:
+                value = fields[field]
+                if part == "寵物蛋" and field == "grade" and type(value) is int and 0 <= value < len(PET_GRADES):
+                    value = PET_GRADES[value]
+                values[part + suffix] = value
+    for i in (263, 264):
+        if str(i) in values:
+            values[STAGE21_9_FUNCTION_MAPS["stat_fields"][i]] = values.pop(str(i))
+    _trigger_slots(state, BUILD_SLOTS)
+
+
 @dataclass
 class CharacterBuild:
     """Desktop、Web 與比較工具共用、帶版本且不依賴 Qt 的配裝資料。
@@ -12036,7 +12212,10 @@ class CharacterBuild:
                 raise ValueError("Invalid CharacterBuild version") from exc
             if source_version < 0:
                 raise ValueError("Invalid CharacterBuild version")
-            if source_version > CHARACTER_BUILD_VERSION:
+            if source_version == 3:
+                combat_state = dict(combat_state)
+                _expand_build_slots(values, combat_state)
+            elif source_version > CHARACTER_BUILD_VERSION:
                 raise ValueError(
                     f"CharacterBuild version {source_version} is newer than supported "
                     f"version {CHARACTER_BUILD_VERSION}"
@@ -12049,6 +12228,20 @@ class CharacterBuild:
             version=CHARACTER_BUILD_VERSION,
             source_version=source_version,
         )
+
+    def resolve_ids(self, items, skills):
+        """Resolve references at the UI boundary using the currently loaded locale."""
+        build = CharacterBuild.from_dict(self)
+        values = build.values
+        for key in values:
+            if key.endswith(("_equip", "_card1", "_card2", "_card3", "_card4")):
+                values[key] = _item_text(values[key], items)
+        skill = build.combat_state.get("skill_id")
+        if skill is None and str(values.get("skill_id", "")).isdecimal():
+            skill = build.combat_state["skill_id"] = int(values["skill_id"])
+        if skill is not None and skill in skills:
+            values["skill_name"] = skills[skill]
+        return build
 
     def with_combat_state(self, combat_state: Any) -> "CharacterBuild":
         if combat_state is None:
@@ -12301,6 +12494,8 @@ def _character_build_grade_index(part_name, raw_grade, grade_index_maps=None):
     per_part = (grade_index_maps or {}).get(part_name, {}) if isinstance(grade_index_maps, dict) else {}
     if isinstance(per_part, dict) and text in per_part:
         return _character_build_int(per_part[text], 0)
+    if part_name == "寵物蛋" and text in PET_GRADES:
+        return PET_GRADES.index(text)
     normal = {"N": 0, "D": 1, "C": 2, "B": 3, "A": 4}
     if text.upper() in normal:
         return normal[text.upper()]
@@ -12345,14 +12540,14 @@ def character_build_to_equipment_request(
         refine = _character_build_int(values.get(part_name, values.get(f"{part_name}_refine", 0)), 0)
         refine_inputs[slot_id] = refine
         cards = [
-            _character_build_text(values.get(f"{part_name}_card{i}", ""))
+            _item_text(values.get(f"{part_name}_card{i}", ""), data.parsed_items)
             for i in range(1, 5)
         ]
         slots.append(
             EquipmentSlotInput(
                 part_name=str(part_name),
                 slot_id=_character_build_int(slot_id, 0),
-                equip_name=_character_build_text(values.get(f"{part_name}_equip", "")),
+                equip_name=_item_text(values.get(f"{part_name}_equip", ""), data.parsed_items),
                 grade=_character_build_grade_index(
                     part_name,
                     values.get(f"{part_name}_階級", 0),
@@ -12367,6 +12562,9 @@ def character_build_to_equipment_request(
         values.get("buff", ""),
         data.skill_entries,
     )
+    if data.skill_buffs is not None:
+        # 與桌面讀檔使用相同的勾選項目。即使舊配裝曾勾選，計算時仍會重新檢查裝備條件。
+        enabled_skill_names.extend(data.skill_buffs.restore(build.combat_state))
     return EquipmentEffectRequest(
         get_values=get_values,
         refine_inputs=refine_inputs,

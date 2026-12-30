@@ -16,6 +16,7 @@ import time
 import pandas as pd
 import requests
 from git_data_updates import canonical_data_filename, fetch_github_blobs, git_blob_sha, read_pending, write_pending
+from skill_buffs import SKILL_TRIGGER_FILENAME
 
 from rune_data import RUNE_FILES, merge_rune_items
 
@@ -33,7 +34,7 @@ DATA_FILES = (
     *RUNE_FILES,
     "iteminfo_new.lua", "USER_iteminfo_new.lua",
     "EquipmentProperties.lua", "USER_EquipmentProperties.lua",
-    ATTACK_TRIGGER_FILENAME,
+    ATTACK_TRIGGER_FILENAME, SKILL_TRIGGER_FILENAME,
     "EnchantList.lua", "ItemDBNameTbl.lua", "ItemReformSystem.lua",
     "skilltreeview.lub", "SkillInfoList.lub", "SkillDescript.lub", "skillneme.csv",
     "skillbuff.lua", "skilldelaylist.lua", "all_skill_entries.py", "job_dict.py",
@@ -241,7 +242,8 @@ class DesktopDataLoader:
         files = DATA_FILES + KRO_FILES if include_kro else DATA_FILES
         # Older offline installs cannot rebuild custom trigger data from the game.
         if self.config.get("update_mode") == "local_only":
-            files = tuple(name for name in files if name != ATTACK_TRIGGER_FILENAME)
+            files = tuple(name for name in files
+                          if name not in (ATTACK_TRIGGER_FILENAME, SKILL_TRIGGER_FILENAME))
         return files + NAVIGATION_FILES
 
     @staticmethod

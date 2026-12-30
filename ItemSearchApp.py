@@ -1,6 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
 # 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
-Version = "v0.11.2-261225"
+Version = "v0.12.0-261230"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -20,6 +20,7 @@ import shutil
 import tempfile
 import time
 from urllib.parse import quote, urlsplit
+from uuid import uuid4
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -108,6 +109,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -138,6 +140,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui_style import apply_common_widget_styles
+from confirmation_dialog import confirm_action
 
 
 class SelectAllOnFocusLineEdit(QLineEdit):
@@ -342,7 +345,7 @@ from ro_core import (
     calculate_character_defense_profile as core_calculate_character_defense_profile,
     stage17_compare_damage_parity as core_stage17_compare_damage_parity,
     # === CORE DEDUP PHASE 8: CHARACTER BUILD ADAPTER ===
-    CharacterBuild as CoreCharacterBuild,
+    CharacterBuild as CoreCharacterBuild, BuildStorage, BUILD_SLOT_IDS, read_build_preset, PET_GRADES,
     # === CORE DEDUP PHASE 12+13+14: BUILD CALCULATOR DESKTOP ADAPTER ===
     ArmorRefineSlotInput as CoreArmorRefineSlotInput,
     CoreRuntimeBundle,
@@ -5316,13 +5319,12 @@ class SaveManagerDialog(QDialog):  # 儲存裝備選擇
         current_item = self.listWidget.currentItem()
         if current_item:
             save_name = current_item.text()
-            confirm = QMessageBox.question(
+            if confirm_action(
                 self,
                 tr("message.title.confirm_delete"),
                 tr("message.confirm_delete_save", save_name=save_name),
-                QMessageBox.Yes | QMessageBox.No
-            )
-            if confirm == QMessageBox.Yes:
+                anchor=self.listWidget.viewport(), rect=self.listWidget.visualItemRect(current_item),
+            ):
                 # 👇 呼叫主程式的刪除邏輯
                 self.on_delete(self.part_name, save_name)
 
@@ -6844,13 +6846,12 @@ class SkinEditorDialog(QDialog):
                 or os.path.islink(target) or not os.path.isfile(target)):
             QMessageBox.warning(self, "無法刪除", "找不到安全且有效的自訂 Skin 檔案。")
             return
-        answer = QMessageBox.question(
+        if not confirm_action(
             self, "確認刪除自訂 Skin",
             f"確定永久刪除「{self._available.get(skin_id, {}).get('name', skin_id)}」？\n"
             "刪除後無法復原，其他內建 Skin 不會受到影響。",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
+            anchor=self.delete_button,
+        ):
             return
         try:
             # Check contents match selected ID before deleting.
@@ -6976,14 +6977,13 @@ class SkinEditorDialog(QDialog):
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             QMessageBox.critical(self, "無法讀取原 Skin", str(exc))
             return
-        answer = QMessageBox.warning(
+        if not confirm_action(
             self, "確認修改已存檔的 Skin",
             f"你正在修改已儲存的自訂 Skin：\n「{original.get('name', skin_id)}」\n\n"
             f"將覆寫檔案：skins/{skin_id}.json\n"
             "原本的配色會被取代，無法從編輯器復原。\n\n確定要儲存修改嗎？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
+            anchor=self.overwrite_button,
+        ):
             return
         payload = {
             "id": skin_id, "name": display_name,
@@ -7935,7 +7935,7 @@ class ItemSearchApp(QWidget):
         QTimer.singleShot(1700, clear_outline)
 
 
-    def apply_buff_to_skill_checkboxes(self, raw_buff):
+    def apply_buff_to_skill_checkboxes(self, raw_buff, combat_state=None):
         target_buff_ids = self._parse_buff_ids(raw_buff)
 
         matched_names = []
@@ -7964,6 +7964,9 @@ class ItemSearchApp(QWidget):
             used_exclusive_groups.update(groups)
 
         matched_set = set(matched_names)
+        # 舊存檔沿用 buff ID。裝備限定技能及沒有 buff ID 的項目另存於 combat_state。
+        # 讀檔時裝備可能還沒計算完，先還原勾選，等本次計算完成再檢查裝備條件。
+        matched_set.update(self._skill_buffs.restore(combat_state or {}))
 
         for name, checkbox in self.skill_checkboxes.items():
             checkbox.blockSignals(True)
@@ -10586,12 +10589,36 @@ class ItemSearchApp(QWidget):
         self._update_history_controls()
 
     # --- 多專案工作空間：每個分頁有獨立的角色配置與儲存路徑 ---
-    def _project_label(self, file_path, fallback):
-        return os.path.basename(file_path) if file_path else fallback
+    def _project_label(self, record):
+        return (record.get("custom_name") or os.path.basename(record.get("file") or "")
+                or record.get("name") or "未命名")
 
-    def _project_snapshot(self):
-        build = self.collect_character_build()
-        return build.to_dict(include_metadata=True)
+    def _build_storage(self):
+        return BuildStorage(self.parsed_items, job_dict, skill_map)
+
+    @staticmethod
+    def _field_reference(field):
+        # An explicit selection disambiguates identical item names. Manual edits win.
+        text = field.text()
+        if text and text == field.property("saved_item_name"):
+            return field.property("saved_item_id") or text
+        return text
+
+    @staticmethod
+    def _set_item_field(field, text, item_id):
+        field.setProperty("saved_item_name", text if type(item_id) is int else None)
+        field.setProperty("saved_item_id", item_id if type(item_id) is int else None)
+        field.setText(text)
+
+    def _project_snapshot(self, build=None):
+        data = (build or self.collect_character_build()).to_dict()
+        if data["_roitemsearch_combat"].get("skill_id") is not None:
+            data.pop("skill_name", None)
+        for part, ui in self.refine_inputs_ui.items():
+            data[f"{part}_equip"] = self._field_reference(ui["equip"])
+            for index, card in enumerate(ui["cards"], 1):
+                data[f"{part}_card{index}"] = self._field_reference(card)
+        return data
 
     @staticmethod
     def _workspace_fingerprint(data):
@@ -10605,10 +10632,12 @@ class ItemSearchApp(QWidget):
         if not (0 <= index < len(self._project_records)):
             return
         record = self._project_records[index]
-        title = self._project_label(record.get("file"), record.get("name", "未命名"))
+        title = self._project_label(record)
         if self._workspace_fingerprint(record.get("data")) != record.get("saved_hash"):
             title += " *"
-        self.project_tabs.setTabText(index, title)
+        self.project_tabs.setTabText(index, title.replace("&", "&&"))
+        if record.get("custom_name") and record.get("file"):
+            title += "\n" + record["file"]
         self.project_tabs.setTabToolTip(index, title)
 
     def _show_project_tab_context_menu(self, pos):
@@ -10616,9 +10645,38 @@ class ItemSearchApp(QWidget):
         if not (0 <= index < len(self._project_records)):
             return
         menu = QMenu(self)
+        rename = menu.addAction("重新命名")
+        rename.triggered.connect(lambda: self._rename_workspace_project(index))
         action = menu.addAction("預覽專案圖片")
         action.triggered.connect(lambda: self._preview_workspace_project_image(index))
         menu.exec(self.project_tabs.mapToGlobal(pos))
+
+    def _rename_workspace_project(self, index):
+        if not 0 <= index < len(self._project_records):
+            return
+        record = self._project_records[index]
+        current = self._project_label(record)
+        name, accepted = QInputDialog.getText(
+            self, "重新命名分頁", "分頁名稱（不會變更原始檔名）", text=current)
+        name = name.strip()
+        if not accepted or name == current:
+            return
+        if not name:
+            QMessageBox.information(self, "重新命名分頁", "請輸入分頁名稱。")
+            return
+        if any(self._project_label(other) == name for other in self._project_records if other is not record):
+            QMessageBox.information(self, "重新命名分頁", "清單中已有同名分頁，請使用其他名稱。")
+            return
+        record["custom_name"] = name
+        self._refresh_workspace_tab_label(index)
+        compare = getattr(self, "multi_compare_window", None)
+        if compare is not None:
+            compare.rename_workspace_project(record.get("_compare_id"), name, index == self._active_project_index)
+        if getattr(self, "_workspace_startup_ready", False):
+            try:
+                self._persist_workspace_session()
+            except Exception as exc:
+                QMessageBox.warning(self, "暫存工作空間失敗", str(exc))
 
     def _preview_workspace_project_image(self, index):
         try:
@@ -10630,7 +10688,7 @@ class ItemSearchApp(QWidget):
             if not self._perform_total_effect_update() or self._project_image_damage_lines is None:
                 raise ValueError("傷害計算未完成，無法產生預覽圖片")
             record = self._project_records[index]
-            title = os.path.splitext(self._project_label(record.get("file"), record.get("name", "未命名")))[0]
+            title = record.get("custom_name") or os.path.splitext(self._project_label(record))[0]
             notes = {}
             request = self.last_core_effect_request
             for slot in request.slots:
@@ -10694,8 +10752,8 @@ class ItemSearchApp(QWidget):
             "data": None, "file": path, "name": "專案 1", "undo": [], "redo": [], "saved_hash": None
         })
         self._project_switching = True
-        self.project_tabs.addTab(self._project_label(path, "專案 1"))
-        self.project_tabs.setTabToolTip(0, self._project_label(path, "專案 1"))
+        self.project_tabs.addTab("")
+        self._refresh_workspace_tab_label(0)
         self._project_switching = False
         self._active_project_index = 0
 
@@ -10711,8 +10769,7 @@ class ItemSearchApp(QWidget):
 
     def _unique_workspace_name(self, proposed):
         """Avoid indistinguishable duplicated tab names."""
-        existing = {str(r.get("name", "")) for r in self._project_records if not r.get("file")}
-        existing.update(os.path.basename(r["file"]) for r in self._project_records if r.get("file"))
+        existing = {self._project_label(r) for r in self._project_records}
         if proposed not in existing:
             return proposed
         suffix = 2
@@ -10802,7 +10859,7 @@ class ItemSearchApp(QWidget):
         try:
             snapshot = self._blank_workspace_snapshot()
             number = 1
-            existing = {r.get("name") for r in self._project_records}
+            existing = {self._project_label(r) for r in self._project_records}
             while f"專案 {number}" in existing:
                 number += 1
             self._append_workspace_project(snapshot, f"專案 {number}")
@@ -10820,7 +10877,7 @@ class ItemSearchApp(QWidget):
         try:
             snapshot = self._project_snapshot()
             source = self._project_records[index]
-            original_name = self._project_label(source.get("file"), source.get("name", "專案"))
+            original_name = self._project_label(source)
             title = self._unique_workspace_name(f"{original_name}複製")
             self._append_workspace_project(snapshot, title)
         except Exception as exc:
@@ -10867,8 +10924,14 @@ class ItemSearchApp(QWidget):
         """關閉指定分頁；最後一個分頁改由全新預設專案接替。"""
         if not (0 <= index < len(self._project_records)):
             return
-        if QMessageBox.question(self, "關閉專案", "關閉此工作空間分頁？此分頁的未儲存修改將不再保留於下次啟動的工作階段。",
-                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+        title = self.project_tabs.tabText(index).replace("&&", "&")
+        close_button = (self.project_tabs.tabButton(index, QTabBar.RightSide)
+                        or self.project_tabs.tabButton(index, QTabBar.LeftSide))
+        if not confirm_action(
+            self, "關閉專案", f"確定要關閉「{title}」嗎？\n未儲存的修改將遺失，下次啟動時無法還原。",
+            anchor=self.project_tabs, rect=self.project_tabs.tabRect(index),
+            connector_widget=close_button,
+        ):
             return
         if len(self._project_records) == 1:
             # 不複製舊專案；與「＋」使用同一份空白配置建構規則。
@@ -10961,13 +11024,16 @@ class ItemSearchApp(QWidget):
         # 工作階段保存最新編輯內容，但不額外建立復原歷史。
         # 不呼叫一般專案儲存，不寫入任何原始 JSON。
         self._capture_workspace_project()
+        storage = self._build_storage()
         records = [{"name": r.get("name", "專案"), "file": r.get("file"),
-                    "data": r.get("data"), "saved_hash": r.get("saved_hash"),
-                    "undo": list(r.get("undo", []))[-40:],
-                    "redo": list(r.get("redo", []))[-40:]}
+                    "custom_name": r.get("custom_name"),
+                    "data": storage.encode(r["data"]), "saved_hash": r.get("saved_hash"),
+                    "clean": self._workspace_fingerprint(r["data"]) == r.get("saved_hash"),
+                    "undo": [storage.encode(v) for v in r.get("undo", [])[-40:]],
+                    "redo": [storage.encode(v) for v in r.get("redo", [])[-40:]]}
                    for r in self._project_records]
         self._atomic_json_write(self._workspace_session_path(), {
-            "version": 3, "active": self.project_tabs.currentIndex(), "projects": records
+            "version": 4, "active": self.project_tabs.currentIndex(), "projects": records
         })
 
     def _restore_workspace_session(self):
@@ -10991,10 +11057,11 @@ class ItemSearchApp(QWidget):
                     data = project_image.read_project(file_path)
                 if not isinstance(data, dict):
                     raise ValueError(f"第 {i + 1} 個暫存專案缺少可還原的配置。")
-                saved_hash = item.get("saved_hash")
+                data = CoreCharacterBuild.from_dict(data).to_dict()
+                saved_hash = self._workspace_fingerprint(data) if item.get("clean") else item.get("saved_hash")
                 if "saved_hash" not in item and file_path and os.path.isfile(file_path):
                     try:
-                        saved_hash = self._workspace_fingerprint(project_image.read_project(file_path))
+                        saved_hash = self._workspace_fingerprint(CoreCharacterBuild.from_dict(project_image.read_project(file_path)).to_dict())
                     except (OSError, ValueError):
                         saved_hash = None
                 # 相容 v2 暫存（沒有歷史陣列）。各步必須是有效配置快照。
@@ -11002,9 +11069,10 @@ class ItemSearchApp(QWidget):
                     values = item.get(key, [])
                     if not isinstance(values, list):
                         return []
-                    return [v for v in values[-40:] if isinstance(v, dict)]
+                    return [CoreCharacterBuild.from_dict(v).to_dict() for v in values[-40:] if isinstance(v, dict)]
 
                 restored.append({"name": str(item.get("name") or f"專案 {i+1}"),
+                                 "custom_name": item.get("custom_name") if isinstance(item.get("custom_name"), str) else None,
                                  "file": file_path if isinstance(file_path, str) else None,
                                  "data": data, "undo": valid_history("undo"),
                                  "redo": valid_history("redo"),
@@ -11019,7 +11087,7 @@ class ItemSearchApp(QWidget):
                     self.project_tabs.removeTab(0)
                 self._project_records = restored
                 for item in restored:
-                    tab_index = self.project_tabs.addTab(self._project_label(item["file"], item["name"]))
+                    tab_index = self.project_tabs.addTab("")
                     self._refresh_workspace_tab_label(tab_index)
                 self.project_tabs.setCurrentIndex(active)
             finally:
@@ -12014,15 +12082,20 @@ class ItemSearchApp(QWidget):
         tab_widget.setTabText(tab_index, f"{base_title} ({checked_count})")
         tab_widget.tabBar().schedule_fit()
 
-    def filter_skill_list(self):
-        keyword = self.skill_search_bar.text().strip().lower()
-
-        for name, checkbox in self.skill_checkboxes.items():
-            if keyword in name.lower() or keyword in all_skill_entries[name]["type"].lower():
-                checkbox.show()
-            else:
-                checkbox.hide()
-
+    def filter_skill_list(self, *_):
+        # 搜尋只控制顯示，不改排序或勾選狀態。
+        # 以本次清單為範圍，避免清空搜尋欄時連未裝備的專屬技能也一併顯示。
+        view = getattr(self, "_buff_view", None)
+        if view is None:
+            return
+        keyword = self.skill_search_bar.text().strip().casefold()
+        visible = {name for name in (*view.priority, *view.others)
+                   if keyword in self.skill_checkboxes[name].text().casefold()}
+        for name, cb in self.skill_checkboxes.items():
+            cb.setVisible(name in visible)
+        # 分隔線兩側都有符合搜尋的項目時才顯示。
+        self._buff_separator.setVisible(not visible.isdisjoint(view.priority)
+                                        and not visible.isdisjoint(view.others))
 
     
     def normalize_effect_key(self, key: str) -> str:
@@ -12743,7 +12816,7 @@ class ItemSearchApp(QWidget):
             equipment_data=self.equipment_data,
             job_dict=job_dict,
             stat_name_sets=stat_name_sets,
-            skill_entries=all_skill_entries,
+            skill_entries=all_skill_entries, skill_buffs=self._skill_buffs,
             skillbuff_text=core_skillbuff_text,
             skill_map=skill_map,
             unit_map=unit_map,
@@ -13110,7 +13183,7 @@ class ItemSearchApp(QWidget):
         self.trigger_notice_timer.setSingleShot(True)
         self.trigger_notice_timer.timeout.connect(self.trigger_notice.hide)
         self.trigger_search = QLineEdit()
-        self.trigger_search.setPlaceholderText("搜尋物品、部位、條件或能力")
+        self.trigger_search.setPlaceholderText("搜尋物品、部位、技能、條件或能力")
         self.trigger_search.textChanged.connect(self._filter_trigger_list)
         layout.addWidget(self.trigger_search)
         self.trigger_hint = QLabel()
@@ -13119,9 +13192,28 @@ class ItemSearchApp(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         panel = QWidget()
-        self.trigger_list = QVBoxLayout(panel)
+        sections = QVBoxLayout(panel)
+        sections.setAlignment(Qt.AlignTop)
+        sections.setContentsMargins(6, 6, 6, 6)
+        self.trigger_list = QVBoxLayout()
         self.trigger_list.setAlignment(Qt.AlignTop)
-        self.trigger_list.setContentsMargins(6, 6, 6, 6)
+        sections.addLayout(self.trigger_list)
+        self._passive_trigger_rows = ()
+        self.passive_trigger_section = QWidget()
+        passive = QVBoxLayout(self.passive_trigger_section)
+        passive.setContentsMargins(0, 0, 0, 0)
+        separator = QFrame()
+        separator.setFrameShape(QFrame.HLine)
+        separator.setFrameShadow(QFrame.Sunken)
+        passive.addWidget(separator)
+        passive.addWidget(QLabel("<b>被動觸發</b>"))
+        self.passive_trigger_text = QLabel()
+        self.passive_trigger_text.setTextFormat(Qt.PlainText)
+        self.passive_trigger_text.setWordWrap(True)
+        self.passive_trigger_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        passive.addWidget(self.passive_trigger_text)
+        self.passive_trigger_section.hide()
+        sections.addWidget(self.passive_trigger_section)
         scroll.setWidget(panel)
         layout.addWidget(scroll, 1)
         self.trigger_checks = {}
@@ -13140,6 +13232,18 @@ class ItemSearchApp(QWidget):
         keyword = self.trigger_search.text().strip().casefold()
         for box, text, calls in self.trigger_checks.values():
             box.setVisible(keyword in text)
+        rows = [row for row in self._passive_trigger_rows
+                if keyword in "被動觸發" or keyword in row.casefold()]
+        self.passive_trigger_text.setText("\n\n".join(rows))
+        self.passive_trigger_section.setVisible(bool(rows))
+
+    def _set_passive_triggers(self, effects):
+        rows = tuple(effects)
+        if rows == self._passive_trigger_rows:
+            return
+        self._passive_trigger_rows = rows
+        self._filter_trigger_list()
+        self._update_trigger_count()
 
     def _collect_project_triggers(self):
         items = getattr(self, "parsed_items", {})
@@ -13150,25 +13254,11 @@ class ItemSearchApp(QWidget):
             if box.isChecked() and name in ids
         ]
 
-    def _restore_project_triggers(self, saved):
-        """Discard the previous tab's rows even when both loadouts are identical."""
+    def _resolve_project_triggers(self, saved):
+        """分頁還原和多裝備比對均只採用本機定義的公式與搭配條件。"""
         from ro_core import item_attack_triggers
 
-        self.trigger_notice_timer.stop()
-        self.trigger_notice.hide()
-        self.trigger_search.clear()
-        self._trigger_loadout = None
-        self._active_attack_triggers.clear()
-        self.trigger_checks.clear()
-        while self.trigger_list.count():
-            box = self.trigger_list.takeAt(0).widget()
-            box.hide()
-            box.deleteLater()
-        if not self._trigger_rows or not hasattr(self, "parsed_items"):
-            self._update_trigger_count()
-            return
-
-        # Recreate only known selections. Lua and requirements always come from the local file.
+        selected = {}
         for entry in saved if isinstance(saved, list) else ():
             if not isinstance(entry, dict):
                 continue
@@ -13181,18 +13271,38 @@ class ItemSearchApp(QWidget):
                 continue
             name = self.parsed_items[item_id]["name"]
             for source, groups, calls in item_attack_triggers(self._trigger_rows, self.parsed_items, item_id):
-                key = (part, pos, name, source, groups)
-                if source != entry.get("source") or key in self.trigger_checks:
-                    continue
-                box = TriggerCheckBox()
-                box.missingClicked.connect(self._show_missing_trigger_items)
-                location = f"{part} 卡槽 {pos}" if pos else part
-                text = f"【{location}】{name}　" + " ".join(source.splitlines())
-                box.setText(text.replace("&", "&&"))
-                box.setChecked(True)
-                box.toggled.connect(self._trigger_selection_changed)
-                self.trigger_list.addWidget(box)
-                self.trigger_checks[key] = (box, text.casefold(), calls)
+                if source == entry.get("source"):
+                    selected.setdefault((part, pos, name, source, groups), calls)
+        return selected
+
+    def _restore_project_triggers(self, saved):
+        """Discard the previous tab's rows even when both loadouts are identical."""
+        self.trigger_notice_timer.stop()
+        self.trigger_notice.hide()
+        self.trigger_search.clear()
+        self._trigger_loadout = None
+        self._active_attack_triggers.clear()
+        self._set_passive_triggers(())
+        self.trigger_checks.clear()
+        while self.trigger_list.count():
+            box = self.trigger_list.takeAt(0).widget()
+            box.hide()
+            box.deleteLater()
+        if not self._trigger_rows or not hasattr(self, "parsed_items"):
+            self._update_trigger_count()
+            return
+
+        for key, calls in self._resolve_project_triggers(saved).items():
+            part, pos, name, source, _ = key
+            box = TriggerCheckBox()
+            box.missingClicked.connect(self._show_missing_trigger_items)
+            location = f"{part} 卡槽 {pos}" if pos else part
+            text = f"【{location}】{name}　" + " ".join(source.splitlines())
+            box.setText(text.replace("&", "&&"))
+            box.setChecked(True)
+            box.toggled.connect(self._trigger_selection_changed)
+            self.trigger_list.addWidget(box)
+            self.trigger_checks[key] = (box, text.casefold(), calls)
         # Reconcile immediately, before a fast tab switch can snapshot stale selections.
         self.build_core_equipment_effect_request()
 
@@ -13221,7 +13331,8 @@ class ItemSearchApp(QWidget):
     def _update_trigger_count(self):
         tabs, index = self._workspace_tabs_for_page(self.trigger_page)
         if tabs is not None:
-            tabs.setTabText(index, f"觸發能力 ({len(self._active_attack_triggers)})")
+            count = len(self._active_attack_triggers) + len(self._passive_trigger_rows)
+            tabs.setTabText(index, f"觸發能力 ({count})")
             tabs.tabBar().schedule_fit()
 
     def _show_trigger_notice(self, removed, added, lost_sets, restored_sets):
@@ -13350,7 +13461,7 @@ class ItemSearchApp(QWidget):
             self._show_trigger_notice(removed, added, lost_sets, restored_sets)
         self.trigger_hint.setText(
             "滑鼠移至選項可查看完整內容。缺裝時點選文字可查看缺少的物品。劃線或灰色項目不計入效果。"
-            if self.trigger_checks else "裝備具有攻擊觸發效果的物品、卡片或附魔後，會在這裡列出能力。")
+            if self.trigger_checks else "攻擊觸發可在此勾選。被動觸發會依「增益技能／料理」的勾選與目前裝備自動顯示。")
         self._filter_trigger_list()
         self._sync_trigger_selection()
 
@@ -13429,6 +13540,7 @@ class ItemSearchApp(QWidget):
             parsed_items=self.parsed_items, equipment_data=self.equipment_data,
             job_dict=job_dict, stat_name_sets=stat_name_sets,
             skill_entries=all_skill_entries, skillbuff_text=skillbuff_text,
+            skill_buffs=self._skill_buffs,
             skill_map=skill_map, unit_map=unit_map, size_map=size_map,
             effect_map=effect_map, custom_sort_orders=custom_sort_orders,
         )
@@ -13521,6 +13633,9 @@ class ItemSearchApp(QWidget):
                 context=core_context, dependencies=core_dependencies,
             )
         self.last_core_effect_result = core_result
+        # 畫面和效果解析使用同一次計算的裝備、卡片、精煉及階級，避免換裝後兩邊條件不同。
+        self.refresh_skill_list(core_result.buff_view)
+        self._set_passive_triggers(core_result.passive_trigger_effects)
         self._sync_core_precompute_context_to_desktop(core_context)
         # Core request 的 hide_physical / hide_magical 固定為 False，
         # 因此這裡拿到的是完整計算資料。
@@ -13711,12 +13826,14 @@ class ItemSearchApp(QWidget):
         # Explicit synchronous callers (startup, PNG export) supersede background work.
         self._calculation_revision = getattr(self, "_calculation_revision", 0) + 1
         self._background_calculation_pending = False
-        self._sync_rune_grade_limit()
+        if "符文石碑" in getattr(self, "refine_inputs_ui", {}):
+            self._sync_rune_grade_limit()
         self._calc_running = True
         try:
             globals()["target_element"] = self.element_box.currentData()
 
-            self._refresh_auto_attack_element()
+            if getattr(self, "_attack_element_auto", False):
+                self._refresh_auto_attack_element()
 
             self.display_all_effects()
             #self.display_item_info()
@@ -13985,7 +14102,8 @@ class ItemSearchApp(QWidget):
 
     def closeEvent(self, event):
         download = getattr(self, "_program_update_download_window", None)
-        update_tasks = [getattr(self, "_equipment_worker", None),
+        update_tasks = [getattr(getattr(self, "_damage_score_dialog", None), "worker", None),
+                        getattr(self, "_equipment_worker", None),
                         getattr(self, "_program_update_metadata_worker", None),
                         download.worker if download is not None else None]
         for task in update_tasks:
@@ -14037,15 +14155,11 @@ class ItemSearchApp(QWidget):
             event.accept()
             return
 
-        reply = QMessageBox.question(
+        if confirm_action(
             self,
             "確認關閉",
             "確定要關閉應用程式嗎？工作空間與未儲存修改會保存至暫存，下次啟動時還原；不會覆寫原始專案 JSON。",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
-        )
-
-        if reply == QMessageBox.Yes:
+        ):
             compare_window = getattr(self, "multi_compare_window", None)
             if compare_window is not None:
                 try:
@@ -14084,6 +14198,8 @@ class ItemSearchApp(QWidget):
     def apply_character_build(self, build):
         if not isinstance(build, CoreCharacterBuild):
             build = CoreCharacterBuild.from_dict(build)
+        references = build.values
+        build = build.resolve_ids(self.parsed_items, skill_map)
         # A project is a complete configuration, not a patch over the previous
         # project. Older/partial files must clear fields they do not contain.
         saved_data = CoreCharacterBuild.from_dict(self._blank_workspace_snapshot()).to_legacy_dict()
@@ -14112,6 +14228,8 @@ class ItemSearchApp(QWidget):
                 field = self.input_fields[key]
                 if isinstance(field, QComboBox):
                     index = field.findText(str(val))
+                    if key == "寵物蛋_階級" and val in PET_GRADES:
+                        index = PET_GRADES.index(val)
                     if index < 0 and key == "JOB":
                         # 兼容舊專案以職業 ID 儲存的情況。
                         for job_index in range(field.count()):
@@ -14129,11 +14247,11 @@ class ItemSearchApp(QWidget):
         for part, info in self.refine_inputs_ui.items():
             equip_key = f"{part}_equip"
             if equip_key in saved_data:
-                info["equip"].setText(saved_data[equip_key])
+                self._set_item_field(info["equip"], saved_data[equip_key], references.get(equip_key))
             for i in range(4):
                 card_key = f"{part}_card{i+1}"
                 if card_key in saved_data:
-                    info["cards"][i].setText(saved_data[card_key])
+                    self._set_item_field(info["cards"][i], saved_data[card_key], references.get(card_key))
 
         #怪物相關欄位
         self.size_box.setCurrentIndex(saved_data.get("size", 0))
@@ -14164,8 +14282,8 @@ class ItemSearchApp(QWidget):
 
         self.clear_global_state()
         # ===== 依 JSON buff 自動勾選技能/料理 =====
-        if "buff" in saved_data:
-            self.apply_buff_to_skill_checkboxes(saved_data.get("buff"))
+        # 即使沒有舊版 buff 欄位也要套用，避免沿用上一份角色資料的勾選狀態。
+        self.apply_buff_to_skill_checkboxes(saved_data.get("buff", ""), build.combat_state)
 
         # 輸入空白並清空技能強制更新
         self.skill_filter_input.setText(" ")
@@ -14203,6 +14321,14 @@ class ItemSearchApp(QWidget):
         self.apply_character_build(build)
 
         
+    def _preset_path(self, part, name, *, writing=False):
+        if os.path.basename(name) != name:
+            raise ValueError("無效的預設名稱")
+        path = os.path.join(self.preset_folder, f"{BUILD_SLOT_IDS[part]}_{name}.json")
+        if writing or os.path.isfile(path):
+            return path
+        return os.path.join(self.preset_folder, f"{part}_{name}.json")
+
     def save_preset(self, part):
         info = self.refine_inputs_ui[part]
         name = info["preset_input"].text().strip()
@@ -14210,16 +14336,21 @@ class ItemSearchApp(QWidget):
             QMessageBox.warning(self, tr("message.title.error"), tr("message.enter_save_name"))
             return
         data = {
-            "equip": info["equip"].text(),
-            "cards": [c.text() for c in info["cards"]],
+            "equip": self._field_reference(info["equip"]),
+            "cards": [self._field_reference(c) for c in info["cards"]],
             "note": info["note"].toPlainText(),
             "refine": info["refine"].text(),
             "grade": info["grade"].currentText()
         }
 
-        path = os.path.join(self.preset_folder, f"{part}_{name}.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        try:
+            path = self._preset_path(part, name, writing=True)
+            if part == "寵物蛋":
+                data["grade"] = info["grade"].currentIndex()
+            self._atomic_json_write(path, self._build_storage().preset(part, data))
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "儲存部位預設失敗", str(exc))
+            return
         
         # 儲存成功後清空名稱輸入欄位
         info["preset_input"].clear()
@@ -14234,22 +14365,32 @@ class ItemSearchApp(QWidget):
         if not name:
             return
 
-        path = os.path.join(self.preset_folder, f"{part}_{name}.json")
+        path = self._preset_path(part, name)
         if not os.path.exists(path):
             return
 
         # 確認是否覆蓋
         if info["equip"].text() or any(c.text() for c in info["cards"]) or info["note"].toPlainText():
-            reply = QMessageBox.question(
+            section = info.get("container", info["equip"])
+            visible_rect = None
+            if "container" in info:
+                self.equip_scroll.ensureWidgetVisible(section, 0, 4)
+                viewport = self.equip_scroll.viewport()
+                visible_rect = viewport.rect().translated(section.mapFrom(viewport, QPoint()))
+            if not confirm_action(
                 self, "覆蓋確認",
                 f"目前 {part} 已有資料，確定要覆蓋？",
-                QMessageBox.Yes | QMessageBox.No
-            )
-            if reply != QMessageBox.Yes:
+                anchor=section, rect=visible_rect, connector_widget=info.get("manage_btn"),
+            ):
                 return
 
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:
+                raw = json.load(f)
+            data = read_build_preset(part, raw, self.parsed_items)
+        except (OSError, ValueError, TypeError) as exc:
+            QMessageBox.warning(self, "讀取部位預設失敗", str(exc))
+            return
 
         candidate = {f"{part}_equip": data.get("equip", "")}
         candidate.update({f"{part}_card{i + 1}": name
@@ -14261,15 +14402,15 @@ class ItemSearchApp(QWidget):
 
         info["preset_input"].setText(preset_name)#讀取檔名傳入名稱
         
-        info["equip"].setText(data.get("equip", ""))
-        for i in range(4):
-            info["cards"][i].setText(data.get("cards", [""]*4)[i])
+        self._set_item_field(info["equip"], data["equip"], raw.get("equip"))
+        for i, item_id in enumerate((raw.get("cards", []) + [""] * 4)[:4]):
+            self._set_item_field(info["cards"][i], data["cards"][i], item_id)
         info["note"].setPlainText(data.get("note", ""))
 
         # ✅ 這些也是保留
         info["refine"].setText(data.get("refine", "0"))
         grade = data.get("grade", "N")
-        index = info["grade"].findText(grade)
+        index = PET_GRADES.index(grade) if part == "寵物蛋" and grade in PET_GRADES else info["grade"].findText(grade)
         if index >= 0:
             info["grade"].setCurrentIndex(index)
 
@@ -14280,7 +14421,7 @@ class ItemSearchApp(QWidget):
         if not name:
             return
 
-        path = os.path.join(self.preset_folder, f"{part}_{name}.json")
+        path = self._preset_path(part, name)
         if os.path.exists(path):
             os.remove(path)
 
@@ -14290,11 +14431,11 @@ class ItemSearchApp(QWidget):
 
     def refresh_presets(self, part):
         files = os.listdir(self.preset_folder)
-        names = [
-            f[len(part)+1:-5]
-            for f in files
-            if f.startswith(part + "_") and f.endswith(".json")
-        ]
+        names = {
+            f[len(prefix):-5]
+            for prefix in (f"{BUILD_SLOT_IDS[part]}_", f"{part}_")
+            for f in files if f.startswith(prefix) and f.endswith(".json")
+        }
         return sorted(names)
 
     def open_save_manager(self, part_name):
@@ -14412,12 +14553,19 @@ class ItemSearchApp(QWidget):
             return
 
         if field_type == "裝備":
-            ui["equip"].setText(selected_item)
+            if part_name in ("飾品左", "飾品右"):
+                for pos, edit in enumerate(ui.get("cards", ()), 1):
+                    reason = self._iteminfo_selection_error(
+                        part_name, f"卡片{pos}", edit.text(), equipment_name=selected_item)
+                    if reason:
+                        QMessageBox.warning(self, "飾品與卡片不相容", f"第 {pos} 洞「{edit.text()}」{reason}")
+                        return
+            self._set_item_field(ui["equip"], selected_item, self.result_box.currentData())
         elif field_type.startswith("卡片"):
             try:
                 card_index = int(field_type[-1]) - 1
                 if 0 <= card_index < 4:
-                    ui["cards"][card_index].setText(selected_item)
+                    self._set_item_field(ui["cards"][card_index], selected_item, self.result_box.currentData())
                 else:
                     print(f"❌ 卡片編號錯誤：{field_type}")
             except ValueError:
@@ -14513,7 +14661,7 @@ class ItemSearchApp(QWidget):
             equipment_data=self.equipment_data,
             job_dict=job_dict,
             stat_name_sets=stat_name_sets,
-            skill_entries=all_skill_entries,
+            skill_entries=all_skill_entries, skill_buffs=self._skill_buffs,
             skillbuff_text=skillbuff_text,
             skill_map=skill_map,
             unit_map=unit_map,
@@ -14632,7 +14780,10 @@ class ItemSearchApp(QWidget):
                 widget.setText(str(max(0, int(weights.get(key, 0) or 0))))
             except (TypeError, ValueError):
                 widget.setText("0")
-        set_combo_data(getattr(self, "skill_box", None), state.get("skill_id"))
+        skill_id = state.get("skill_id")
+        if skill_id is not None and hasattr(self, "skill_box") and self.skill_box.findData(skill_id) < 0:
+            self.skill_box.addItem(skill_map.get(skill_id, str(skill_id)), skill_id)
+        set_combo_data(getattr(self, "skill_box", None), skill_id)
         if state.get("skill_level") is not None and getattr(self, "skill_LV_input", None) is not None:
             self.skill_LV_input.setText(str(state.get("skill_level")))
         if "formula_override" in state and getattr(self, "skill_formula_input", None) is not None:
@@ -14774,6 +14925,23 @@ class ItemSearchApp(QWidget):
             },
         }
 
+    def _collect_compare_projects(self):
+        """依清單順序讀取配置，不切換分頁或寫入工作階段。"""
+        projects = []
+        for index, record in enumerate(self._project_records):
+            active = index == self._active_project_index
+            # 分頁可能另存新檔、重名或因關閉其他分頁而移位。識別碼只在本次執行使用。
+            if "_compare_id" not in record:
+                record["_compare_id"] = f"workspace:{uuid4().hex}"
+            projects.append({
+                "source": record["_compare_id"],
+                "name": self._project_label(record),
+                "active": active,
+                # 目前分頁由比對服務直接讀取畫面，避免使用上次切換時的舊配置。
+                "data": None if active else record.get("data"),
+            })
+        return projects
+
     def _get_multi_compare_context(self):
         """提供多裝備比對模組需要的主程式資料/解析器，不複製計算公式。"""
         return {
@@ -14781,17 +14949,35 @@ class ItemSearchApp(QWidget):
             "stat_fields": stat_fields,
             "refine_parts": refine_parts,
             "size_map": size_map,
-                    "element_map": element_map,
+            "element_map": element_map,
             "race_map": race_map,
             "class_map": class_map,
             "core_runtime_factory": self.build_character_core_runtime,
+            "collect_compare_projects": self._collect_compare_projects,
+            "resolve_project_triggers": self._resolve_project_triggers,
             "collect_character_calculation_runtime": self.collect_character_calculation_runtime,
             "grade_index_maps": {
                 part_name: {str(ui["grade"].itemText(i)): i for i in range(ui["grade"].count())}
                 for part_name, ui in self.refine_inputs_ui.items()
                 if ui.get("grade") is not None
             },
-}
+        }
+
+    def open_score_optimizer(self):
+        if not getattr(self, "_workspace_startup_ready", False):
+            QMessageBox.information(self, "增傷配裝", "請先完成角色與技能資料載入。")
+            return
+        from equipment_damage_dialog import DamageScoreDialog
+        dialog = getattr(self, "_damage_score_dialog", None)
+        if dialog is None:
+            dialog = self._damage_score_dialog = DamageScoreDialog(self)
+        elif not dialog.worker and not dialog.isVisible():
+            dialog.refresh_project()
+        dialog.show()
+        if dialog.isMinimized():
+            dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def open_multi_compare(self):
         """開啟獨立多裝備比對模組視窗。"""
@@ -14940,55 +15126,60 @@ class ItemSearchApp(QWidget):
 
     def rebuild_skill_tab(self):
         """
-        依照最新 all_skill_entries 重新生成技能/料理勾選區域
-        （完全保留你原本 UI 的格式與邏輯）
+        初始化或重新載入技能資料時，重建「增益技能／料理」的勾選框與互斥群組。
+        一般換裝、切換職業只需呼叫 refresh_skill_list 更新清單。
         """
+        from skill_buffs import SkillBuffCatalog
+        catalog = SkillBuffCatalog(os.path.join(get_app_base_dir(), "data"),
+                                   all_skill_entries, job_dict)
 
-        # 1️⃣ 清除舊的 checkbox
-        while self.skill_checkbox_layout.count():
-            item = self.skill_checkbox_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.setParent(None)
+        # 1. 先記錄原有勾選，再移除舊元件。未符合裝備條件的勾選框可能不在 layout 內。
+        old = getattr(self, "skill_checkboxes", {})
+        checked = {name for name, cb in old.items() if cb.isChecked()}
+        for cb in old.values():
+            self.skill_checkbox_layout.removeWidget(cb)
+            cb.hide()
+            cb.deleteLater()
 
-        self.skill_checkboxes.clear()
-        self.exclusive_groups.clear()
+        # 2. 清掉舊的排序結果和群組關聯，分隔線可重複使用。
+        self._skill_buffs = catalog
+        self._buff_view = None
+        self.skill_checkboxes = {}
+        self.exclusive_groups = {}
+        if not hasattr(self, "_buff_separator"):
+            line = QFrame(self.skill_checkbox_area)
+            line.setFrameShape(QFrame.HLine)
+            line.setFrameShadow(QFrame.Sunken)
+            self._buff_separator = line
 
-        # 2️⃣ 使用最新資料重建 UI
-        all_skill_entries = DataRegistry.loaded_data["skills"]
+        # 3. 既有技能共用原本的勾選框，例如「突破規矩」只列一次。
+        #    只有「救援天使」這類原清單沒有的技能才需要額外建立，是否顯示交由計算結果決定。
+        for name in (*all_skill_entries, *catalog.dynamic):
+            entry = all_skill_entries.get(name, {})
+            cb = QCheckBox(f"{entry.get('type', '技能')} {name}", self.skill_checkbox_area)
+            cb.hide()
+            cb.setChecked(name in checked)
+            self.skill_checkboxes[name] = cb
 
-        for name, data in all_skill_entries.items():
+            # 還原勾選後再接訊號，避免逐項觸發重算。
+            # 此處不呼叫 clear_global_state，以免清掉依已學技能等級計算攻速所需的資料。
+            cb.stateChanged.connect(self.trigger_total_effect_update)
+            cb.stateChanged.connect(self.update_skill_food_tab_checked_count)
 
-            checkbox = QCheckBox(f"{data['type']} {name}")
-            self.skill_checkboxes[name] = checkbox
-            self.skill_checkbox_layout.addWidget(checkbox)
+            # 同一項可屬於多個互斥群組，支援 "food_str,food_agi" 或群組清單。
+            groups = entry.get("exclusive") or ()
+            if isinstance(groups, str):
+                groups = [g.strip() for g in groups.split(",") if g.strip()]
+            for group in groups:
+                self.exclusive_groups.setdefault(group, []).append(cb)
+                cb.toggled.connect(lambda on, c=cb, g=group: self.handle_exclusive_toggle(c, g, on))
 
-            # 保留原本事件
-            #checkbox.stateChanged.connect(self.clear_global_state)#先移除 攻速可能被這邊清掉 依照學習的技能等級來給攻速的功能異常。
-            checkbox.stateChanged.connect(self.trigger_total_effect_update)
-            checkbox.stateChanged.connect(self.update_skill_food_tab_checked_count)
-
-
-            # exclusive 群組（支援多組，例如 "food_str,food_agi"）
-            if "exclusive" in data and data["exclusive"]:
-                raw = data["exclusive"]
-
-                # 允許：字串 "a,b,c" 或 list ["a","b","c"]
-                if isinstance(raw, str):
-                    groups = [g.strip() for g in raw.split(",") if g.strip()]
-                else:
-                    groups = [str(g).strip() for g in raw if str(g).strip()]
-
-                for group in groups:
-                    self.exclusive_groups.setdefault(group, []).append(checkbox)
-
-                    checkbox.toggled.connect(
-                        lambda checked, c=checkbox, g=group:
-                        self.handle_exclusive_toggle(c, g, checked)
-                    )
-
-        self.update_skill_food_tab_checked_count()
-        print("✓ Skill/料理區塊已根據最新資料重新生成")
+        # 4. 首次計算前先依職業排列，裝備限定項目等裝備資料就緒後再加入。
+        job = self.input_fields["JOB"].currentData()
+        initial, _ = catalog.resolve(job, {}, {}, {}, {}, {}, 0, {})
+        self.refresh_skill_list(initial)
+        if old:
+            self.trigger_total_effect_update()
 
     def reload_job_list(self):
         """
@@ -15011,63 +15202,52 @@ class ItemSearchApp(QWidget):
         print("✓ JOB 下拉選單已重新載入")
 
 
-    def refresh_skill_list(self):
-        # 搜尋字（只過濾，不排序）
-        query = ""
-        if hasattr(self, "skill_search_input"):
-            query = self.skill_search_input.text().strip().lower()
+    def refresh_skill_list(self, view=None):
+        # 切換分頁時，新角色的計算結果可能還沒回來。
+        # 此時只套用搜尋條件，避免用上一個角色的裝備清掉剛還原的勾選。
+        if view is None:
+            self.filter_skill_list()
+            return
 
-        # 目前職業 skill id
-        job_id = self.input_fields["JOB"].currentData()
-        skill_job_id = job_dict.get(job_id, {}).get("id")
+        # ===== 移除已不符合條件的裝備專屬增益 =====
+        # 既有技能仍可自行施放或由隊友提供，卸裝只移除額外效果，保留技能本身的勾選。
+        active = set(view.priority)
+        dropped = False
+        for name in self._skill_buffs.dynamic:
+            cb = self.skill_checkboxes[name]
+            if name not in active and cb.isChecked():
+                # 核心已排除這筆增益，畫面同步時不必再觸發一次計算。
+                previous = cb.blockSignals(True)
+                cb.setChecked(False)
+                cb.blockSignals(previous)
+                dropped = True
+        # 讀檔可能只改變勾選狀態，即使清單相同也要先完成上面的檢查。
+        if view == self._buff_view:
+            if dropped:
+                self.update_skill_food_tab_checked_count()
+            return
 
-        job_skills = []
-        other_skills = []
 
-        # ❗ 關鍵：完全依 all_skill_entries 原始順序走
-        for name, data in all_skill_entries.items():
-            # 搜尋過濾（不改順序）
-            if query:
-                hay = f"{data.get('type','')} {name}".lower()
-                if query not in hay:
-                    continue
+        # ===== 依核心回傳的順序排列，保留原有勾選框與訊號 =====
+        old = self._buff_view
+        self._buff_view = view
+        if old is None or (old.priority, old.others) != (view.priority, view.others):
+            layout = self.skill_checkbox_layout
+            while layout.count():
+                layout.takeAt(0)
+            # 已學、裝備提供及本職技能排在分隔線上方，其他技能與料理保留在下方。
+            for name in view.priority:
+                layout.addWidget(self.skill_checkboxes[name])
+            layout.addWidget(self._buff_separator)
+            for name in view.others:
+                layout.addWidget(self.skill_checkboxes[name])
 
-            ids = data.get("id", [])
-            if isinstance(ids, str):
-                ids = [ids]
-
-            if skill_job_id in ids:
-                job_skills.append(name)
-            else:
-                other_skills.append(name)
-
-        # 清空 layout（不刪 checkbox）
-        while self.skill_checkbox_layout.count():
-            item = self.skill_checkbox_layout.takeAt(0)
-            if item.widget():
-                item.widget().setParent(None)
-
-        # ===== 本職技能（原始順序）=====
-        for name in job_skills:
-            self.skill_checkbox_layout.addWidget(self.skill_checkboxes[name])
-
-        # ===== 分隔線 =====
-        if job_skills and other_skills:
-            line = QFrame()
-            line.setFrameShape(QFrame.HLine)
-            line.setFrameShadow(QFrame.Sunken)
-            line.setLineWidth(1)
-            line.setStyleSheet("""
-            QFrame {
-                margin-top: 6px;
-                margin-bottom: 6px;
-            }
-            """)
-            self.skill_checkbox_layout.addWidget(line)
-
-        # ===== 其他技能（原始順序）=====
-        for name in other_skills:
-            self.skill_checkbox_layout.addWidget(self.skill_checkboxes[name])
+        # 換裝前後可能是同一個技能，但提供效果的裝備不同，提示仍要更新或清除。
+        hints = dict(view.hints)
+        for name, cb in self.skill_checkboxes.items():
+            cb.setToolTip(hints.get(name, ""))
+        self.filter_skill_list()
+        self.update_skill_food_tab_checked_count()
 
 
     def do_update(self, version=None, *, force_all=False):
@@ -15890,7 +16070,8 @@ class ItemSearchApp(QWidget):
             refine_input.setPlaceholderText(tr("placeholder.refine"))
             refine_input.setMaximumWidth(40)
             refine_input.setText("0")
-            refine_input.editingFinished.connect(self.trigger_total_effect_update)
+            # 精煉值可能影響套裝門檻，輸入時就排程重算，不必等游標離開欄位。
+            refine_input.textChanged.connect(self.trigger_total_effect_update)
             equip_row_layout.addWidget(refine_input)
 
             # ▶️ 階級下拉
@@ -16076,6 +16257,8 @@ class ItemSearchApp(QWidget):
             equip_layout.addWidget(part_container)
 
             self.refine_inputs_ui[part_name] = part_ui
+            # 裝備、卡片及附魔共用原有的重算流程，也涵蓋直接清空欄位的情況。
+            equip_input.textChanged.connect(self.trigger_total_effect_update)
             equip_input.textChanged.connect(self._schedule_item_search)
             equip_input.textChanged.connect(
                 lambda text, p=part_name: self._update_enchant_button_for_part(p, text)
@@ -16090,6 +16273,7 @@ class ItemSearchApp(QWidget):
                 lambda _text, p=part_name: self._sync_open_lapine_upgrade_tool_context(p)
             )
             for card_input in card_inputs:
+                card_input.textChanged.connect(self.trigger_total_effect_update)
                 card_input.textChanged.connect(
                     lambda _text, p=part_name: self._sync_open_enchant_tool_context(p)
                 )
@@ -16146,32 +16330,7 @@ class ItemSearchApp(QWidget):
         self.skill_checkbox_layout = QVBoxLayout(self.skill_checkbox_area)
         self.skill_checkbox_layout.setAlignment(Qt.AlignTop)
 
-        self.skill_checkboxes = {}
-        self.exclusive_groups = {}   # { group_name: [checkbox1, checkbox2] }
-
-        for name, data in all_skill_entries.items():
-            checkbox = QCheckBox(f"{data['type']} {name}")
-            self.skill_checkboxes[name] = checkbox
-
-            #checkbox.stateChanged.connect(self.clear_global_state)
-            checkbox.stateChanged.connect(self.trigger_total_effect_update)
-            checkbox.stateChanged.connect(self.update_skill_food_tab_checked_count)
-
-            # 判斷此技能是否有 exclusive 群組
-            if "exclusive" in data:
-                group = data["exclusive"]
-                self.exclusive_groups.setdefault(group, []).append(checkbox)
-
-                # 連接 "可取消" 的互斥控制函數
-                checkbox.toggled.connect(
-                    lambda checked, c=checkbox, g=group: self.handle_exclusive_toggle(c, g, checked)
-                )
-
-
-        # ✅ 建完後，用排序/搜尋規則把 checkbox 加到 layout
-        self.refresh_skill_list()
-
-        self.input_fields["JOB"].currentIndexChanged.connect(self.refresh_skill_list)#註冊下拉職業清單依照職業排序
+        self.rebuild_skill_tab()
 
             
 
@@ -17026,6 +17185,10 @@ class ItemSearchApp(QWidget):
         self.multi_compare_button = QPushButton("多裝備比對")
         self.multi_compare_button.clicked.connect(self.open_multi_compare)
         button_row.addWidget(self.multi_compare_button)
+        self.score_optimizer_button = QPushButton("增傷配裝")
+        self.score_optimizer_button.setToolTip("在背景比對裝備、卡片、附魔與套裝的增傷總分，並驗算整身傷害")
+        self.score_optimizer_button.clicked.connect(self.open_score_optimizer)
+        button_row.addWidget(self.score_optimizer_button)
 
 
         self.save_compare_button = QPushButton(tr("button.save_compare_baseline"))
@@ -17420,7 +17583,7 @@ class ItemSearchApp(QWidget):
             "character": "角色屬性及狀態設定",
             "equipment": "裝備與卡片配置",
             "buff": "技能、料理與輔助效果",
-            "triggers": "模擬目前裝備與卡槽的攻擊觸發能力",
+            "triggers": "模擬攻擊觸發，查看目前生效的被動觸發能力",
             "search": "查找與檢視裝備資料",
             "function": "函數語法與效果編輯",
             "current_effect": "檢視效果解析",
@@ -18198,7 +18361,12 @@ class ItemSearchApp(QWidget):
         # 儲存 input_fields
         for key, field in self.input_fields.items():
             if isinstance(field, QComboBox):
-                data[key] = field.currentText()
+                if key == "JOB":
+                    data[key] = field.currentData() if field.currentData() is not None else field.currentText()
+                elif key == "寵物蛋_階級":
+                    data[key] = PET_GRADES[field.currentIndex()]
+                else:
+                    data[key] = field.currentText()
             else:
                 data[key] = field.text()
 
@@ -18241,6 +18409,9 @@ class ItemSearchApp(QWidget):
         build = CoreCharacterBuild.from_dict(data)
         self.last_character_build = build
         combat_state = self.collect_character_calculation_runtime()
+        # 沒有 buff ID 的項目另存，保留上方舊版 buff 字串的格式。
+        self._skill_buffs.save(
+            {name for name, cb in self.skill_checkboxes.items() if cb.isChecked()}, combat_state)
         selections = self._collect_project_triggers()
         if selections:
             combat_state["attack_trigger_selections"] = selections
@@ -18256,7 +18427,7 @@ class ItemSearchApp(QWidget):
                 if not self._perform_total_effect_update() or self._project_image_damage_lines is None:
                     raise ValueError("傷害計算未完成，無法儲存專案圖片")
             build = self.collect_character_build()
-            data = build.to_dict(include_metadata=True)
+            data = self._build_storage().encode(self._project_snapshot(build))
             self.last_character_build = build
             if file_path.lower().endswith(".png"):
                 title = os.path.splitext(os.path.basename(file_path))[0]
@@ -18429,7 +18600,7 @@ class ItemSearchApp(QWidget):
                         "undo": [], "redo": [],
                         "saved_hash": self._workspace_fingerprint(snapshot),
                     })
-                    index = self.project_tabs.addTab(self._project_label(path, os.path.basename(path)))
+                    index = self.project_tabs.addTab("")
                     self._refresh_workspace_tab_label(index)
             finally:
                 self._project_switching = False
@@ -18953,19 +19124,22 @@ class ItemSearchApp(QWidget):
             return None
         if field != "裝備" and not field.startswith("卡片"):
             return None
-        if part == "左手(盾牌)" and field.startswith("卡片"):
+        if part in ("左手(盾牌)", "飾品左", "飾品右") and field.startswith("卡片"):
             equip_input = getattr(self, "refine_inputs_ui", {}).get(part, {}).get("equip")
             equipment_name = equip_input.text().strip() if equip_input is not None else ""
             equipped_item = next((item for item in getattr(self, "parsed_items", {}).values()
                                   if str(item.get("name", "")).strip() == equipment_name), None)
+            if part in ("飾品左", "飾品右") and equipped_item:
+                return part, field, equipped_item
             part = iteminfo_card_target_part(part, equipped_item)
         return part, field
 
     def _item_matches_search_target(self, item, target):
         if target is None:
             return True
-        part, field = target
-        return not iteminfo_search_slot_error(item, part, field)
+        part, field = target[:2]
+        equipped = target[2] if len(target) > 2 else None
+        return not iteminfo_search_slot_error(item, part, field, equipped_item=equipped)
 
     def _ensure_item_search_index(self):
         current_signature = self._item_search_source_signature_value()

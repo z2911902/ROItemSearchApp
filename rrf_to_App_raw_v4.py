@@ -1150,7 +1150,7 @@ def extract_equip_chunk(filepath, json_data, get_itemname,
                     for i, cid in enumerate(card_ids, 1):
                         cname = get_itemname(cid) if cid else ""
                         slot_content.append(f'  卡{i}: {cid or ""}　{cname}')
-                        json_data[f"{group_name}_card{i}"] = str(cname)
+                        json_data[f"{group_name}_card{i}"] = cid or ""
 
                 except:
                     slot_content.append('解析2201失敗')
@@ -1161,7 +1161,7 @@ def extract_equip_chunk(filepath, json_data, get_itemname,
                     equip_id = bytes_to_int_le(slot_bytes[6:9])
                     equip_name = get_itemname(equip_id) if equip_id else ""
                     slot_content.append(f'裝備ID：{equip_id}　{equip_name}')
-                    json_data[f"{group_name}_equip"] = str(equip_name)
+                    json_data[f"{group_name}_equip"] = equip_id or ""
                 except:
                     slot_content.append('解析2301失敗')
 
@@ -1316,7 +1316,7 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
     json_data["JobLv"] = str(session_data.get("JobLevel", ""))
     job_id = session_data.get("Job")
     main_job_id, job_info = get_job_info(job_dict, job_id)    
-    json_data["JOB"] = str(job_info["name"]) if main_job_id else ""
+    json_data["JOB"] = main_job_id if main_job_id is not None else ""
 
     for k in ["Str","Agi","Vit","Int","Dex","Luk","POW","STA","WIS","SPL","CON","CRT"]:
         if k in session_data:
@@ -1370,7 +1370,7 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
     # 5. 直接解析記憶體中的 RRF Items chunks
     extract_equip_chunk(None, json_data, get_itemname, 'EquippedItems', GROUP_NAME_MAP, content=replay_text)
     extract_equip_chunk(None, json_data, get_itemname, 'EquippedShadowItems', Shadow_GROUP_NAME_MAP, content=replay_text)
-    pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, iteminfo_dict, "data")
+    pet_and_ammo = stage19_rrf_parse_pet_and_ammo_from_text(replay_text, iteminfo_dict, "data", use_ids=True)
     json_data.update(pet_and_ammo["fields"])
     core_runtime = parent.build_character_core_runtime() if parent is not None and hasattr(parent, "build_character_core_runtime") else None
     pet_and_ammo["warnings"].extend(stage19_rrf_apply_missing_hpsp(
@@ -1414,7 +1414,8 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
     json_output_path = os.path.join("tmp", json_name)
 
     with open(json_output_path, "w", encoding="utf-8") as f:
-        json.dump(json_data, f, ensure_ascii=False, indent=2)
+        from ro_core import BuildStorage
+        json.dump(BuildStorage(iteminfo_dict, job_dict, {}).encode(json_data), f, ensure_ascii=False, indent=2)
     # === 告訴 GUI 輸出的 json 是哪個 ===
     with open("tmp/rrf_output_path.txt", "w", encoding="utf-8") as f:
         f.write(json_output_path)

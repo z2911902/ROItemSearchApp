@@ -281,3 +281,7 @@ __marimo__/
 !/tests/test_equipment_optimizer.py
 !/tests/test_equipment_damage_score.py
 /tests
+!/tests/
+/tests/*
+!/tests/test_skill_buffs.py
+/tests

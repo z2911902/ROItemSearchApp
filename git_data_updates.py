@@ -9,7 +9,8 @@ import sys
 import requests
 
 PENDING_NAME = ".pending_data_updates.json"
-USER_FILENAMES = ("USER_iteminfo_new.lua", "USER_EquipmentProperties.lua", "USER_AttackTriggers.lua")
+USER_FILENAMES = ("USER_iteminfo_new.lua", "USER_EquipmentProperties.lua",
+                  "USER_AttackTriggers.lua", "USER_SkillTriggers.lua")
 
 
 def canonical_data_filename(name):
