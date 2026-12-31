@@ -49,6 +49,7 @@ from typing import Any, Iterable
 
 
 # Slot policy is shared by Desktop and Web; edit data/equipment_slot_rules.json.
+import build_v3
 from equipment_slot_rules import load_equipment_slot_rules
 from skill_buffs import BuffView, SkillBuffCatalog
 _SLOT_RULES = load_equipment_slot_rules()
@@ -12065,7 +12066,13 @@ class BuildStorage:
     """Resolve names once per save, including all workspace history entries."""
 
     def __init__(self, items, jobs, skills):
+        self.item_data = items
         self.items = _unique_ids((i, row.get("name")) for i, row in items.items())
+        self.candidates = defaultdict(list)
+        for i, row in items.items():
+            name = row.get("name")
+            if name and self.items.get(name) is None and str(i).isdecimal() and int(i):
+                self.candidates[name].append(int(i))
         self.jobs = _unique_ids((i, row.get("name")) for i, row in jobs.items())
         self.skills = _unique_ids(skills.items())
 
@@ -12075,9 +12082,10 @@ class BuildStorage:
         return self.items.get(value) or value
 
     def preset(self, part, data):
-        return {**data, "slot_id": BUILD_SLOT_IDS[part], "equip": self.item_id(data["equip"]),
-                "cards": [self.item_id(card) for card in data["cards"]],
-                "grade": self.grade(part, data["grade"])}
+        fields = {**data, "equip": self.item_id(data["equip"]),
+                  "cards": [self.item_id(card) for card in data["cards"]],
+                  "grade": self.grade(part, data["grade"])}
+        return build_v3.preset(BUILD_SLOT_IDS[part], fields, self.item_data)
 
     @staticmethod
     def grade(part, value):
@@ -12087,15 +12095,18 @@ class BuildStorage:
 
     def encode(self, payload):
         if (payload.get(CHARACTER_BUILD_META_KEY) or {}).get("version") == 3:
-            payload = CharacterBuild.from_dict(payload).to_dict()
+            decoded = CharacterBuild.from_dict(payload)
+            if "equipment" in payload:
+                return dict(payload)
+            payload = decoded.to_dict()
         data = dict(payload)
         state = dict(data.get(CHARACTER_BUILD_COMBAT_KEY) or {})
         data[CHARACTER_BUILD_META_KEY] = {"schema": CHARACTER_BUILD_SCHEMA, "version": 3}
         data[CHARACTER_BUILD_COMBAT_KEY] = state
         _trigger_slots(state, BUILD_SLOT_IDS)
         skill = state.get("skill_id") or data.get("skill_id") or self.skills.get(data.get("skill_name"))
-        if str(skill).isdecimal():
-            state["skill_id"] = int(skill)
+        if build_v3.identifier(skill):
+            state["skill_id"] = build_v3.identifier(skill)
             data.pop("skill_name", None)
             data.pop("skill_id", None)
         elif not data.get("skill_name"):
@@ -12125,19 +12136,20 @@ class BuildStorage:
             if fields:
                 slots[str(slot)] = fields
         data["slots"] = slots
-        return data
+        return build_v3.to_native(data, self.item_data, self.candidates)
 
 
 def read_build_preset(part, data, items):
     if not isinstance(data, dict) or not isinstance(data.get("cards", []), list):
         raise ValueError("無效的部位預設")
+    data = build_v3.unpack_preset(BUILD_SLOT_IDS[part], data)
     if data.get("slot_id", BUILD_SLOT_IDS[part]) != BUILD_SLOT_IDS[part]:
         raise ValueError("預設部位不符")
     cards = data.get("cards", [])
     grade = data.get("grade", "N")
     if part == "寵物蛋" and type(grade) is int and 0 <= grade < len(PET_GRADES):
         grade = PET_GRADES[grade]
-    return {**data, "equip": _item_text(data.get("equip"), items), "grade": str(grade),
+    return {**data, "_refs": data, "equip": _item_text(data.get("equip"), items), "grade": str(grade),
             "refine": str(data.get("refine", "0")), "note": str(data.get("note") or ""),
             "cards": [_item_text(c, items) for c in (cards + [""] * 4)[:4]]}
 
@@ -12214,6 +12226,8 @@ class CharacterBuild:
                 raise ValueError("Invalid CharacterBuild version")
             if source_version == 3:
                 combat_state = dict(combat_state)
+                if "equipment" in values:
+                    build_v3.from_native(values, combat_state)
                 _expand_build_slots(values, combat_state)
             elif source_version > CHARACTER_BUILD_VERSION:
                 raise ValueError(

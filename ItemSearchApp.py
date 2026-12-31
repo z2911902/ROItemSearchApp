@@ -1,6 +1,6 @@
 ﻿#部分資料取自ROCalculator,搜尋 ROCalculator 可以知道哪些有使用
 # 修改桌面主程式時，遞增版本並同步 README 與 CHANGELOG。
-Version = "v0.12.0-261230"
+Version = "v0.12.1-261231"
 UPDATE_NOTES_HTML_URL = "https://z2911902.github.io/ROItemSearchApp/changelog.html"
 Server_area = "TwRO"
 
@@ -292,6 +292,7 @@ from recompile_service import RecompileService, find_outdated_data_files
 from git_data_updates import USER_FILENAMES, fetch_github_blobs, queue_online_updates
 import update as program_updater
 from types import SimpleNamespace
+from build_v3 import CATALOG_FILE, needs_format_confirmation
 from ro_core import (
     # === STAGE 17 DESKTOP CORE DAMAGE PRIMITIVES ===
     stage17_calculate_target_defense_factors as _core_stage17_calculate_target_defense_factors,
@@ -5566,6 +5567,8 @@ def build_data_update_items(include_kro=False, update_mode="online_only"):
         ("SkillDescript.lub", "data/SkillDescript.lub"),
     ]
     items.extend((filename, f"data/{filename}") for filename in RUNE_FILES)
+    if update_mode != "local_only":
+        items.append((CATALOG_FILE, f"data/{CATALOG_FILE}"))
     items.extend([
         ("equipment_slot_rules.json", "data/equipment_slot_rules.json"),
         *((name, f"data/{name}") for name in USER_FILENAMES),
@@ -10612,6 +10615,8 @@ class ItemSearchApp(QWidget):
 
     def _project_snapshot(self, build=None):
         data = (build or self.collect_character_build()).to_dict()
+        if getattr(self, "_native_v3", None):
+            data["_native_v3"] = self._native_v3
         if data["_roitemsearch_combat"].get("skill_id") is not None:
             data.pop("skill_name", None)
         for part, ui in self.refine_inputs_ui.items():
@@ -10998,7 +11003,7 @@ class ItemSearchApp(QWidget):
             self._refresh_workspace_tab_label(index)
 
     def _workspace_session_path(self):
-        return os.path.join(get_app_base_dir(), "data", "workspace_session.json")
+        return os.path.join(get_app_base_dir(), "data", "workspace_session_v3.json")
 
     @staticmethod
     def _atomic_json_write(path, data):
@@ -11025,12 +11030,18 @@ class ItemSearchApp(QWidget):
         # 不呼叫一般專案儲存，不寫入任何原始 JSON。
         self._capture_workspace_project()
         storage = self._build_storage()
+        def session_entry(payload):
+            # Preserve unfinished numeric edits even when a native export would be invalid.
+            try:
+                return storage.encode(payload)
+            except (ValueError, TypeError, OverflowError):
+                return payload
         records = [{"name": r.get("name", "專案"), "file": r.get("file"),
                     "custom_name": r.get("custom_name"),
-                    "data": storage.encode(r["data"]), "saved_hash": r.get("saved_hash"),
+                    "data": session_entry(r["data"]), "saved_hash": r.get("saved_hash"),
                     "clean": self._workspace_fingerprint(r["data"]) == r.get("saved_hash"),
-                    "undo": [storage.encode(v) for v in r.get("undo", [])[-40:]],
-                    "redo": [storage.encode(v) for v in r.get("redo", [])[-40:]]}
+                    "undo": [session_entry(v) for v in r.get("undo", [])[-40:]],
+                    "redo": [session_entry(v) for v in r.get("redo", [])[-40:]]}
                    for r in self._project_records]
         self._atomic_json_write(self._workspace_session_path(), {
             "version": 4, "active": self.project_tabs.currentIndex(), "projects": records
@@ -11038,6 +11049,8 @@ class ItemSearchApp(QWidget):
 
     def _restore_workspace_session(self):
         path = self._workspace_session_path()
+        if not os.path.isfile(path) and os.path.basename(path) == "workspace_session_v3.json":
+            path = os.path.join(os.path.dirname(path), "workspace_session.json")
         if not os.path.isfile(path):
             return
         try:
@@ -14216,6 +14229,7 @@ class ItemSearchApp(QWidget):
             )
             if not found:
                 raise ValueError(f"專案職業無法對應已載入職業清單：{job_value!r}")
+        self._native_v3 = references.get("_native_v3")
         self.last_character_build = build
         # 🔹 暫停所有 widget 的 signal
         for widget in self.findChildren(QWidget):
@@ -14345,6 +14359,12 @@ class ItemSearchApp(QWidget):
 
         try:
             path = self._preset_path(part, name, writing=True)
+            if needs_format_confirmation(path, preset=True) and not confirm_action(
+                self, "確認覆蓋舊版預設",
+                f"確定要覆蓋「{os.path.basename(path)}」嗎？\n確認後將以新的 Rust 部位預設格式儲存，舊版程式可能無法開啟。",
+                action="覆蓋並儲存",
+            ):
+                return
             if part == "寵物蛋":
                 data["grade"] = info["grade"].currentIndex()
             self._atomic_json_write(path, self._build_storage().preset(part, data))
@@ -14388,7 +14408,8 @@ class ItemSearchApp(QWidget):
             with open(path, "r", encoding="utf-8-sig") as f:
                 raw = json.load(f)
             data = read_build_preset(part, raw, self.parsed_items)
-        except (OSError, ValueError, TypeError) as exc:
+            raw = data["_refs"]
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
             QMessageBox.warning(self, "讀取部位預設失敗", str(exc))
             return
 
@@ -18344,6 +18365,9 @@ class ItemSearchApp(QWidget):
 
         # 路徑 + 檔名
         default_path = os.path.join(default_dir, filename_part)
+        current = getattr(self, "current_file", None)
+        if current and needs_format_confirmation(current):
+            default_path = os.path.splitext(current)[0] + "_v3.json"
 
         file_path, selected_filter = QFileDialog.getSaveFileName(
             self, tr("dialog.save_as"), default_path,
@@ -18421,6 +18445,14 @@ class ItemSearchApp(QWidget):
 
     def save_to_file(self, file_path):
         try:
+            if needs_format_confirmation(file_path) and not confirm_action(
+                self, "確認覆蓋舊版存檔",
+                f"確定要覆蓋「{os.path.basename(file_path)}」嗎？\n"
+                "確認後將以新的 Rust v3 格式儲存，舊版程式可能無法開啟。\n"
+                "若要保留原檔，請取消並使用「另存新檔」。",
+                action="覆蓋並儲存",
+            ):
+                return
             if file_path.lower().endswith(".png"):
                 self._project_image_damage_lines = None
                 self._calc_timer.stop()
@@ -18480,7 +18512,7 @@ class ItemSearchApp(QWidget):
             self.save_to_file(self.current_file)
 
 
-    def load_json_direct(self, file_path):
+    def load_json_direct(self, file_path, *, temporary=False):
         try:
             self.skill_filter_input.clear()
             self.load_saved_inputs(file_path)
@@ -18492,7 +18524,9 @@ class ItemSearchApp(QWidget):
         except Exception as e:
             QMessageBox.critical(self, tr("message.title.error"), tr("message.load_failed", error=str(e)))
             return
-        # ★★★ 讀取成功 → 刪除 JSON 檔 ★★★
+        if not temporary:
+            return
+        # Only remove the unique temporary file created by this RRF import.
         try:
             os.remove(file_path)
             print(f"已刪除暫存 JSON：{file_path}")
@@ -18515,22 +18549,12 @@ class ItemSearchApp(QWidget):
         )
         if not json_path:
             return
-        bridge_file = "tmp/rrf_output_path.txt"
-
-        if not os.path.exists(bridge_file):
-            QMessageBox.warning(self, tr("message.title.error"), tr("message.rrf_json_path_missing"))
-            return
-
-        # 讀出 JSON 檔案路徑
-        with open(bridge_file, "r", encoding="utf-8") as f:
-            json_path = f.read().strip()
-
         if not os.path.exists(json_path):
             QMessageBox.warning(self, tr("message.title.error"), tr("message.json_file_not_found", path=json_path))
             return
 
         # ★ 自動載入 JSON（不跳視窗）
-        self.load_json_direct(json_path)
+        self.load_json_direct(json_path, temporary=True)
 
 
     def open_project_file(self):

@@ -1410,10 +1410,10 @@ def run_rrf_main(iteminfo_dict=None, sequipment_data=None, parent=None):
 
     json_base_name = replace_windows_invalid_chars(json_base_name)
 
-    json_name = json_base_name + ".json"
-    json_output_path = os.path.join("tmp", json_name)
-
-    with open(json_output_path, "w", encoding="utf-8") as f:
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir="tmp",
+                                     prefix=json_base_name + "_", suffix=".json", delete=False) as f:
+        json_output_path = f.name
         from ro_core import BuildStorage
         json.dump(BuildStorage(iteminfo_dict, job_dict, {}).encode(json_data), f, ensure_ascii=False, indent=2)
     # === 告訴 GUI 輸出的 json 是哪個 ===

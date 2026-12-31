@@ -15,6 +15,7 @@ import time
 
 import pandas as pd
 import requests
+import build_v3
 from git_data_updates import canonical_data_filename, fetch_github_blobs, git_blob_sha, read_pending, write_pending
 from skill_buffs import SKILL_TRIGGER_FILENAME
 
@@ -31,6 +32,7 @@ from ro_core import (
 
 DATA_FILES = (
     "equipment_slot_rules.json",
+    build_v3.CATALOG_FILE,
     *RUNE_FILES,
     "iteminfo_new.lua", "USER_iteminfo_new.lua",
     "EquipmentProperties.lua", "USER_EquipmentProperties.lua",
@@ -240,6 +242,9 @@ class DesktopDataLoader:
         if isinstance(include_kro, str):
             include_kro = include_kro.strip().lower() in ("1", "true", "yes", "on")
         files = DATA_FILES + KRO_FILES if include_kro else DATA_FILES
+        # A packaged app can start offline before its first external catalog update.
+        if build_v3.bundled_catalog().is_file():
+            files = tuple(name for name in files if name != build_v3.CATALOG_FILE)
         # Older offline installs cannot rebuild custom trigger data from the game.
         if self.config.get("update_mode") == "local_only":
             files = tuple(name for name in files
@@ -273,6 +278,9 @@ class DesktopDataLoader:
         if suffix == ".py":
             compile(text, filename, "exec")
         elif suffix == ".json":
+            if filename.casefold() == build_v3.CATALOG_FILE:
+                build_v3.read_catalog(path)
+                return
             if filename.casefold() == "equipment_slot_rules.json":
                 from equipment_slot_rules import load_equipment_slot_rules
                 load_equipment_slot_rules(path)
@@ -348,6 +356,8 @@ class DesktopDataLoader:
                     raise ValueError("下載內容與 GitHub Blob SHA 不符，來源可能尚未同步；原檔已保留。")
                 check_current()
                 os.replace(temporary, destination)
+                if filename.casefold() in (build_v3.CATALOG_FILE, "skillneme.csv"):
+                    build_v3.catalog.cache_clear()
                 self.file_progress(filename, downloaded, downloaded, "完成")
                 return
             except (StartupCancelled, DownloadSourceChanged):
@@ -604,6 +614,15 @@ class DesktopDataLoader:
         else:
             self.log("☁ 線上模式：只補齊缺少的資料")
             self._pending = read_pending(self.data_dir)
+            # On first install, fetch a newer table with the skill data using the
+            # same GitHub snapshot. A complete offline install needs no request.
+            catalog_path = self.data_dir / build_v3.CATALOG_FILE
+            if ("skillneme.csv" in missing and not catalog_path.is_file()
+                    and build_v3.CATALOG_FILE not in missing and build_v3.CATALOG_FILE not in self._pending):
+                self.expected_blob("skillneme.csv")
+                remote = (self._github_blobs or {}).get(f"data/{build_v3.CATALOG_FILE}")
+                if remote and remote != git_blob_sha(build_v3.bundled_catalog()):
+                    missing.append(build_v3.CATALOG_FILE)
             needed = {name.casefold() for name in missing}
             for name in self._pending:
                 if name.casefold() not in needed:

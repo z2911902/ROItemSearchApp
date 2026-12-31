@@ -1,5 +1,6 @@
 # recompile_service.py
 from pathlib import Path
+from build_v3 import CATALOG_FILE, bundled_catalog
 from git_data_updates import fetch_github_blobs, git_blob_sha
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -42,6 +43,12 @@ class RecompileWorker(QObject):
 
             local_path = Path(self.data_folder, filename)
             remote_sha = self.remote_blobs.get(github_path)
+            if filename == CATALOG_FILE:
+                # A mirror may still be serving the release before the catalog was published.
+                if remote_sha is None:
+                    return idx, (filename, False)
+                if not local_path.is_file():
+                    local_path = bundled_catalog()
             if remote_sha is None:
                 raise RuntimeError(f"GitHub 缺少檔案雜湊：{github_path}")
             default_checked = not local_path.is_file() or git_blob_sha(local_path) != remote_sha

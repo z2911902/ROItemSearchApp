@@ -96,7 +96,7 @@ def validate_options(options):
 def protected_file(relative):
     name = relative.as_posix().casefold()
     return (relative.name.casefold() == ".env" or name.startswith("equip_presets/")
-            or name in {"data/config.json", "data/workspace_session.json",
+            or name in {"data/config.json", "data/workspace_session.json", "data/workspace_session_v3.json",
                         "data/.pending_data_updates.json", "data/.pending_data_updates.tmp"})
 
 
